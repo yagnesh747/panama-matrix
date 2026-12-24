@@ -8,24 +8,29 @@ import com.lmax.disruptor.WaitStrategy;
 import com.lmax.disruptor.YieldingWaitStrategy;
 import com.lmax.disruptor.dsl.Disruptor;
 import com.lmax.disruptor.dsl.ProducerType;
+import com.panamamatrix.gc.GcMonitor;
 import com.panamamatrix.model.OptionType;
 import com.panamamatrix.model.SymbolRegistry;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.SplittableRandom;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * End-to-end Disruptor market data pipeline: ingest -> off-heap store -> price &amp; Greeks -> report.
- * Cleanly manages startup, backpressure accounting, latency measurement, and graceful shutdown.
+ * End-to-end Disruptor market data pipeline: ingest -> off-heap store -> fused price &amp; Greeks -> report.
+ * Distinguishes queueing latency, pure compute latency, and end-to-end latency, and captures GC deltas.
  */
 public final class MarketDataPipeline implements AutoCloseable {
 
     private final SymbolRegistry symbols;
     private final OffHeapTickStore tickStore;
-    private final LatencyHistogram latencyHistogram;
+    private final LatencyHistogram endToEndLatency;
+    private final LatencyHistogram queueLatency;
+    private final LatencyHistogram computeLatency;
     private final Disruptor<MarketDataEvent> disruptor;
     private final MarketDataProducer producer;
     private final MarketDataConsumer consumer;
@@ -42,6 +47,9 @@ public final class MarketDataPipeline implements AutoCloseable {
             double throughputTicksPerSec,
             BackpressurePolicy backpressurePolicy,
             LatencyHistogram.Summary latencySummary,
+            LatencyHistogram.Summary queueLatencySummary,
+            LatencyHistogram.Summary computeLatencySummary,
+            GcMonitor.DeltaStats gcDelta,
             List<SymbolSnapshot> snapshots
     ) {
         public double elapsedMillis() {
@@ -74,8 +82,10 @@ public final class MarketDataPipeline implements AutoCloseable {
         }
         this.symbols = symbols;
         this.tickStore = new OffHeapTickStore(offHeapTickCapacity);
-        this.latencyHistogram = new LatencyHistogram(maxLatencySamples);
-        this.consumer = new MarketDataConsumer(tickStore, instruments, latencyHistogram);
+        this.endToEndLatency = new LatencyHistogram(maxLatencySamples);
+        this.queueLatency = new LatencyHistogram(maxLatencySamples);
+        this.computeLatency = new LatencyHistogram(maxLatencySamples);
+        this.consumer = new MarketDataConsumer(tickStore, instruments, endToEndLatency, queueLatency, computeLatency);
 
         AtomicInteger threadNum = new AtomicInteger(1);
         ThreadFactory tf = r -> {
@@ -116,12 +126,20 @@ public final class MarketDataPipeline implements AutoCloseable {
     }
 
     public LatencyHistogram latencyHistogram() {
-        return latencyHistogram;
+        return endToEndLatency;
+    }
+
+    public LatencyHistogram queueLatencyHistogram() {
+        return queueLatency;
+    }
+
+    public LatencyHistogram computeLatencyHistogram() {
+        return computeLatency;
     }
 
     /**
      * Generates mock ticks for multiple instruments using a deterministic seed and runs the
-     * full ingest -&gt; store -&gt; price -&gt; Greeks pipeline end to end.
+     * full ingest -&gt; store -&gt; fused price/Greeks pipeline end to end.
      */
     public PipelineReport runMockSimulation(int totalTicks, long seed, double[] initialSpots) {
         start();
@@ -129,28 +147,34 @@ public final class MarketDataPipeline implements AutoCloseable {
         int symCount = symbols.size();
         double[] spots = initialSpots.clone();
 
-        long startNanos = System.nanoTime();
-        for (int i = 0; i < totalTicks; i++) {
-            int id = i % symCount;
-            // Small bounded random walk step around current spot
-            double shock = (rng.nextDouble() - 0.5) * 0.004;
-            spots[id] = Math.max(1.0, spots[id] * (1.0 + shock));
-            int volume = 100 + rng.nextInt(900);
-            producer.publish(id, spots[id], System.nanoTime(), volume);
-        }
+        GcMonitor.DeltaStats gcDelta;
+        long startNanos;
+        long elapsedNanos;
+        long expected;
+        try (GcMonitor gcMonitor = new GcMonitor()) {
+            GcMonitor.GcSnapshot gcBefore = GcMonitor.capture();
+            startNanos = System.nanoTime();
+            for (int i = 0; i < totalTicks; i++) {
+                int id = i % symCount;
+                double shock = (rng.nextDouble() - 0.5) * 0.004;
+                spots[id] = Math.max(1.0, spots[id] * (1.0 + shock));
+                int volume = 100 + rng.nextInt(900);
+                producer.publish(id, spots[id], System.nanoTime(), volume);
+            }
 
-        // Wait for consumer to drain all published events
-        long expected = producer.publishedCount();
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
-        while (consumer.processedCount() < expected && System.nanoTime() < deadline) {
-            Thread.onSpinWait();
+            expected = producer.publishedCount();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+            while (consumer.processedCount() < expected && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            elapsedNanos = System.nanoTime() - startNanos;
+            gcDelta = gcMonitor.deltaSince(gcBefore);
         }
-        long elapsedNanos = System.nanoTime() - startNanos;
 
         long processed = consumer.processedCount();
         double throughput = elapsedNanos > 0 ? (processed * 1_000_000_000.0) / elapsedNanos : 0.0;
 
-        List<SymbolSnapshot> snapshots = new java.util.ArrayList<>(symCount);
+        List<SymbolSnapshot> snapshots = new ArrayList<>(symCount);
         for (int id = 0; id < symCount; id++) {
             snapshots.add(new SymbolSnapshot(
                     symbols.symbolOf(id),
@@ -172,7 +196,10 @@ public final class MarketDataPipeline implements AutoCloseable {
                 elapsedNanos,
                 throughput,
                 producer.policy(),
-                latencyHistogram.summarize(),
+                endToEndLatency.summarize(),
+                queueLatency.summarize(),
+                computeLatency.summarize(),
+                gcDelta,
                 snapshots
         );
     }
@@ -181,7 +208,7 @@ public final class MarketDataPipeline implements AutoCloseable {
         if (name == null || name.isBlank()) {
             return new YieldingWaitStrategy();
         }
-        return switch (name.trim().toUpperCase(java.util.Locale.ROOT)) {
+        return switch (name.trim().toUpperCase(Locale.ROOT)) {
             case "BLOCKING" -> new BlockingWaitStrategy();
             case "YIELDING" -> new YieldingWaitStrategy();
             case "BUSY_SPIN", "BUSYSPIN" -> new BusySpinWaitStrategy();

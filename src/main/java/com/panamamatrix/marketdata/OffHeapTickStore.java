@@ -4,6 +4,9 @@ import com.panamamatrix.memory.MemoryConfig;
 import com.panamamatrix.memory.OffHeapMemoryManager;
 import com.panamamatrix.model.MarketTick;
 
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -31,7 +34,9 @@ public final class OffHeapTickStore implements AutoCloseable {
     private final int capacity;
     private final int mask;
     private final OffHeapMemoryManager memory;
+    private final MemorySegment segment;
     private final AtomicLong totalStored = new AtomicLong(0L);
+    private final AtomicBoolean closed = new AtomicBoolean(false);
 
     public OffHeapTickStore(int capacityPowerOfTwo) {
         if (capacityPowerOfTwo <= 0 || Integer.bitCount(capacityPowerOfTwo) != 1) {
@@ -45,26 +50,33 @@ public final class OffHeapTickStore implements AutoCloseable {
                 ? MemoryConfig.optInLarge(totalBytes, true)
                 : MemoryConfig.defaultShared(totalBytes);
         this.memory = new OffHeapMemoryManager(cfg);
+        this.segment = memory.segment();
     }
 
     /**
      * Writes a tick directly into the next off-heap slot (single-consumer writer).
+     * Uses a single open-check and direct {@link MemorySegment} writes (5x fewer volatile/bounds checks).
      * Returns the zero-based record index written.
      */
     public long store(int symbolId, double price, long timestampNanos, int volume, long ingressNanos) {
-        long seq = totalStored.get();
-        long slot = seq & mask;
-        long base = slot * RECORD_BYTES;
-        memory.setIntAtOffset(base + OFF_SYMBOL_ID, symbolId);
-        memory.setIntAtOffset(base + OFF_VOLUME, volume);
-        memory.setDoubleAtOffset(base + OFF_PRICE, price);
-        memory.setLongAtOffset(base + OFF_TIMESTAMP, timestampNanos);
-        memory.setLongAtOffset(base + OFF_INGRESS, ingressNanos);
+        if (closed.get()) {
+            throw new IllegalStateException("OffHeapTickStore has already been closed");
+        }
+        long seq = totalStored.getPlain();
+        long base = (seq & mask) * RECORD_BYTES;
+        segment.set(ValueLayout.JAVA_INT, base + OFF_SYMBOL_ID, symbolId);
+        segment.set(ValueLayout.JAVA_INT, base + OFF_VOLUME, volume);
+        segment.set(ValueLayout.JAVA_DOUBLE, base + OFF_PRICE, price);
+        segment.set(ValueLayout.JAVA_LONG, base + OFF_TIMESTAMP, timestampNanos);
+        segment.set(ValueLayout.JAVA_LONG, base + OFF_INGRESS, ingressNanos);
         totalStored.lazySet(seq + 1L);
         return seq;
     }
 
     public MarketTick read(long sequence) {
+        if (closed.get()) {
+            throw new IllegalStateException("OffHeapTickStore has already been closed");
+        }
         long stored = totalStored.get();
         if (sequence < 0L || sequence >= stored) {
             throw new IndexOutOfBoundsException("Tick sequence " + sequence + " not available (totalStored=" + stored + ")");
@@ -75,11 +87,11 @@ public final class OffHeapTickStore implements AutoCloseable {
         }
         long base = (sequence & mask) * RECORD_BYTES;
         return new MarketTick(
-                memory.getIntAtOffset(base + OFF_SYMBOL_ID),
-                memory.getDoubleAtOffset(base + OFF_PRICE),
-                memory.getLongAtOffset(base + OFF_TIMESTAMP),
-                memory.getIntAtOffset(base + OFF_VOLUME),
-                memory.getLongAtOffset(base + OFF_INGRESS)
+                segment.get(ValueLayout.JAVA_INT, base + OFF_SYMBOL_ID),
+                segment.get(ValueLayout.JAVA_DOUBLE, base + OFF_PRICE),
+                segment.get(ValueLayout.JAVA_LONG, base + OFF_TIMESTAMP),
+                segment.get(ValueLayout.JAVA_INT, base + OFF_VOLUME),
+                segment.get(ValueLayout.JAVA_LONG, base + OFF_INGRESS)
         );
     }
 
@@ -95,8 +107,14 @@ public final class OffHeapTickStore implements AutoCloseable {
         return memory.capacityBytes();
     }
 
+    public boolean isClosed() {
+        return closed.get();
+    }
+
     @Override
     public void close() {
-        memory.close();
+        if (closed.compareAndSet(false, true)) {
+            memory.close();
+        }
     }
 }

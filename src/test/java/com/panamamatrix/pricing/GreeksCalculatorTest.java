@@ -106,4 +106,31 @@ class GreeksCalculatorTest {
         assertEquals(0.0, zeroVolCall.gamma(), 0.0);
         assertEquals(0.0, zeroVolCall.vega(), 0.0);
     }
+
+    @Test
+    void fusedZeroAllocationMatchesSeparatePriceAndGreeks() {
+        OptionParams[] cases = {
+                new OptionParams(100.0, 100.0, 0.05, 0.20, 1.0, OptionType.CALL),
+                new OptionParams(100.0, 100.0, 0.05, 0.20, 1.0, OptionType.PUT),
+                new OptionParams(115.0, 100.0, 0.03, 0.35, 0.5, OptionType.CALL),
+                new OptionParams(85.0, 100.0, 0.04, 0.0, 1.0, OptionType.PUT),
+                new OptionParams(120.0, 100.0, 0.05, 0.2, 0.0, OptionType.CALL)
+        };
+        double[] outSpot = new double[1], outPrice = new double[1], outDelta = new double[1],
+                outGamma = new double[1], outVega = new double[1], outThetaDay = new double[1];
+
+        for (OptionParams p : cases) {
+            GreeksCalculator.calculatePriceAndGreeksInto(
+                    p.spot(), p.strike(), p.rate(), p.volatility(), p.timeToExpiry(), p.type(),
+                    0, outSpot, outPrice, outDelta, outGamma, outVega, outThetaDay
+            );
+            assertEquals(p.spot(), outSpot[0], 0.0);
+            assertEquals(BlackScholesPricer.price(p), outPrice[0], 1e-12);
+            GreeksResult g = GreeksCalculator.calculate(p);
+            assertEquals(g.delta(), outDelta[0], 1e-12);
+            assertEquals(g.gamma(), outGamma[0], 1e-12);
+            assertEquals(g.vega(), outVega[0], 1e-12);
+            assertEquals(g.thetaPerDay(), outThetaDay[0], 1e-12);
+        }
+    }
 }

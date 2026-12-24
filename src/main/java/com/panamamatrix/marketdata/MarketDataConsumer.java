@@ -1,28 +1,28 @@
 package com.panamamatrix.marketdata;
 
 import com.lmax.disruptor.EventHandler;
-import com.panamamatrix.model.GreeksResult;
 import com.panamamatrix.model.OptionType;
-import com.panamamatrix.pricing.BlackScholesPricer;
 import com.panamamatrix.pricing.GreeksCalculator;
 
-import java.util.concurrent.atomic.LongAdder;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Single-threaded Disruptor consumer that:
+ * Single-threaded Disruptor consumer optimized for zero per-tick allocation:
  * <ol>
  *     <li>Stores incoming ticks directly off-heap in {@link OffHeapTickStore},</li>
- *     <li>Prices an option anchored on the instrument's strike/rate/vol/expiry,</li>
- *     <li>Computes analytical Greeks (Delta, Gamma, Vega, Theta),</li>
- *     <li>Records end-to-end tick-to-price latency in {@link LatencyHistogram}.</li>
+ *     <li>Computes Black-Scholes price and all Greeks in a single fused pass via
+ *         {@link GreeksCalculator#calculatePriceAndGreeksInto} (zero record allocation),</li>
+ *     <li>Records separate queueing, compute, and end-to-end latencies.</li>
  * </ol>
  */
 public final class MarketDataConsumer implements EventHandler<MarketDataEvent> {
 
     private final OffHeapTickStore tickStore;
     private final InstrumentSpec[] instruments;
-    private final LatencyHistogram latencyHistogram;
-    private final LongAdder processedCount = new LongAdder();
+    private final LatencyHistogram endToEndLatency;
+    private final LatencyHistogram queueLatency;
+    private final LatencyHistogram computeLatency;
+    private final AtomicLong processedCount = new AtomicLong(0L);
 
     // Latest outputs per symbol ID (primitive arrays, zero per-tick allocation)
     private final double[] latestPrice;
@@ -38,14 +38,26 @@ public final class MarketDataConsumer implements EventHandler<MarketDataEvent> {
     public MarketDataConsumer(
             OffHeapTickStore tickStore,
             InstrumentSpec[] instruments,
-            LatencyHistogram latencyHistogram
+            LatencyHistogram endToEndLatency
     ) {
-        if (tickStore == null || instruments == null || instruments.length == 0 || latencyHistogram == null) {
+        this(tickStore, instruments, endToEndLatency, null, null);
+    }
+
+    public MarketDataConsumer(
+            OffHeapTickStore tickStore,
+            InstrumentSpec[] instruments,
+            LatencyHistogram endToEndLatency,
+            LatencyHistogram queueLatency,
+            LatencyHistogram computeLatency
+    ) {
+        if (tickStore == null || instruments == null || instruments.length == 0 || endToEndLatency == null) {
             throw new IllegalArgumentException("Arguments must not be null/empty");
         }
         this.tickStore = tickStore;
         this.instruments = instruments.clone();
-        this.latencyHistogram = latencyHistogram;
+        this.endToEndLatency = endToEndLatency;
+        this.queueLatency = queueLatency;
+        this.computeLatency = computeLatency;
 
         int n = instruments.length;
         this.latestPrice = new double[n];
@@ -58,37 +70,37 @@ public final class MarketDataConsumer implements EventHandler<MarketDataEvent> {
 
     @Override
     public void onEvent(MarketDataEvent event, long sequence, boolean endOfBatch) {
+        long pickupNanos = System.nanoTime();
         int id = event.symbolId();
         double spot = event.price();
         long ts = event.timestampNanos();
         int volume = event.volume();
         long ingress = event.ingressNanos();
 
+        if (queueLatency != null) {
+            queueLatency.record(pickupNanos - ingress);
+        }
+
         // 1. Persist off-heap
         tickStore.store(id, spot, ts, volume, ingress);
 
-        // 2. Price option & calculate Greeks using primitive spec (zero allocation)
+        // 2. Fused zero-allocation price + Greeks calculation (single pass, no record object)
         InstrumentSpec spec = instruments[id];
-        double optionValue = BlackScholesPricer.price(
-                spot, spec.strike(), spec.rate(), spec.volatility(), spec.timeToExpiry(), spec.type());
-        GreeksResult greeks = GreeksCalculator.calculate(
-                spot, spec.strike(), spec.rate(), spec.volatility(), spec.timeToExpiry(), spec.type());
+        GreeksCalculator.calculatePriceAndGreeksInto(
+                spot, spec.strike(), spec.rate(), spec.volatility(), spec.timeToExpiry(), spec.type(),
+                id, latestPrice, latestOptionPrice, latestDelta, latestGamma, latestVega, latestThetaPerDay
+        );
 
-        latestPrice[id] = spot;
-        latestOptionPrice[id] = optionValue;
-        latestDelta[id] = greeks.delta();
-        latestGamma[id] = greeks.gamma();
-        latestVega[id] = greeks.vega();
-        latestThetaPerDay[id] = greeks.thetaPerDay();
-
-        // 3. Record end-to-end latency (ingest -> store -> price -> greeks)
-        long latencyNanos = System.nanoTime() - ingress;
-        latencyHistogram.record(latencyNanos);
-        processedCount.increment();
+        long doneNanos = System.nanoTime();
+        if (computeLatency != null) {
+            computeLatency.record(doneNanos - pickupNanos);
+        }
+        endToEndLatency.record(doneNanos - ingress);
+        processedCount.lazySet(processedCount.getPlain() + 1L);
     }
 
     public long processedCount() {
-        return processedCount.sum();
+        return processedCount.get();
     }
 
     public double latestPrice(int symbolId) {

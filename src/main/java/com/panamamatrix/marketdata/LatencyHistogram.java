@@ -48,6 +48,7 @@ public final class LatencyHistogram {
                 minNanos,
                 sumNanos / totalRecorded,
                 percentile(copy, 50.0),
+                percentile(copy, 95.0),
                 percentile(copy, 99.0),
                 percentile(copy, 99.9),
                 maxNanos
@@ -66,13 +67,27 @@ public final class LatencyHistogram {
             long minNanos,
             double meanNanos,
             long p50Nanos,
+            long p95Nanos,
             long p99Nanos,
             long p999Nanos,
             long maxNanos
     ) {
+        public Summary(
+                long count,
+                long minNanos,
+                double meanNanos,
+                long p50Nanos,
+                long p99Nanos,
+                long p999Nanos,
+                long maxNanos
+        ) {
+            this(count, minNanos, meanNanos, p50Nanos, p99Nanos, p99Nanos, p999Nanos, maxNanos);
+        }
+
         public double minMicros() { return minNanos / 1_000.0; }
         public double meanMicros() { return meanNanos / 1_000.0; }
         public double p50Micros() { return p50Nanos / 1_000.0; }
+        public double p95Micros() { return p95Nanos / 1_000.0; }
         public double p99Micros() { return p99Nanos / 1_000.0; }
         public double p999Micros() { return p999Nanos / 1_000.0; }
         public double maxMicros() { return maxNanos / 1_000.0; }

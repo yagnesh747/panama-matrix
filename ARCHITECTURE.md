@@ -30,30 +30,41 @@ flowchart LR
         LIB["panama_matrix.dll / .so / .dylib<br/>(vec_add, vec_mul, matmul, bs_batch)"]
     end
 
+    subgraph Runtime["Week 4 Runtime & Observability"]
+        SVC["PricingEngineService<br/>(Unified lifecycle & ExecutionMode)"]
+        GC["GcConfig & GcMonitor<br/>(Generational ZGC, JMX deltas)"]
+    end
+
     P -->|"BLOCK / DROP_NEW / RETRY_THEN_DROP"| RB
     RB --> C
     C -->|"32B aligned write"| TS
     TS --> AM
-    C --> BS
-    C --> GK
+    C -->|"fused zero-alloc pass"| GK
+    C -.-> BS
     VEC --> AM
     OPS --> AM
     FFM -->|"zero-copy MemorySegment pointer"| LIB
     OPS -.->|"benchmark comparison"| FFM
+    SVC --> AM
+    SVC --> RB
+    SVC --> VEC
+    SVC --> FFM
+    SVC --> GC
 ```
 
 ## Package Layout
 
 | Package | Key Classes | Responsibility |
 | --- | --- | --- |
-| `com.panamamatrix.model` | `OptionType`, `OptionParams`, `PricingResult`, `GreeksResult`, `MarketTick`, `SymbolRegistry` | Validated immutable domain records and compact symbol-to-ID registry. |
+| `com.panamamatrix.model` | `OptionType`, `OptionParams`, `PricingResult`, `GreeksResult`, `MarketTick`, `SymbolRegistry`, `ExecutionMode` | Validated immutable domain records, execution backend enum, and compact symbol-to-ID registry. |
 | `com.panamamatrix.memory` | `MemoryConfig`, `OffHeapMemoryManager` | Contiguous 64-byte aligned FFM `Arena`/`MemorySegment` management up to 2 GiB (opt-in + RAM guard). |
-| `com.panamamatrix.pricing` | `BlackScholesPricer`, `VectorizedPricingEngine`, `GreeksCalculator` | Analytical BS, SIMD `FloatVector.SPECIES_256` batch pricing, analytical/FD/SIMD Greeks. |
+| `com.panamamatrix.pricing` | `BlackScholesPricer`, `VectorizedPricingEngine`, `GreeksCalculator`, `PricingEngineService` | Analytical BS, SIMD `FloatVector.SPECIES_256` batch pricing, analytical/FD/SIMD/fused Greeks, unified engine facade. |
 | `com.panamamatrix.simulation` | `MonteCarloEngine` | Scalar GBM Monte Carlo with `double` accumulation, Box-Muller, optional antithetic pairs. |
 | `com.panamamatrix.nativeinterop` | `NativeLibraryLoader`, `NativeMathOps` | FFM downcall bindings (`Linker`, `SymbolLookup`, `FunctionDescriptor`, `MethodHandle`). |
-| `com.panamamatrix.marketdata` | `MarketDataEvent`, `MarketDataProducer`, `MarketDataConsumer`, `MarketDataPipeline`, `OffHeapTickStore`, `BackpressurePolicy`, `LatencyHistogram` | Disruptor ingestion pipeline, off-heap 32-byte tick ring, backpressure drop counting, percentile latencies. |
+| `com.panamamatrix.marketdata` | `MarketDataEvent`, `MarketDataProducer`, `MarketDataConsumer`, `MarketDataPipeline`, `OffHeapTickStore`, `BackpressurePolicy`, `LatencyHistogram` | Disruptor ingestion pipeline, off-heap 32-byte tick ring, backpressure drop counting, separated queue/compute/E2E percentiles (`p50`/`p95`/`p99`/`p99.9`). |
+| `com.panamamatrix.gc` | `GcConfig`, `GcMonitor`, `GcWorkloadBenchmark` | JDK-version-aware Generational ZGC flags, JMX pause/cycle monitoring, controlled multi-collector benchmark. |
 | `com.panamamatrix.benchmark` | `VectorOps`, `PanamaMatrixBenchmarks` | Scalar/SIMD vector & matrix kernels and JMH microbenchmark suite. |
-| `com.panamamatrix` | `Main` | CLI dispatcher (`price`, `greeks`, `pipeline`, `bench`, `info`, `memory-info`). |
+| `com.panamamatrix` | `Main` | Professional CLI dispatcher + interactive shell (`start`, `stop`, `status`, `configure`, `price`, `greeks`, `pipeline`, `memory-info`, `gc-stats`, `gc-bench`, `bench`, `report`, `info`, `shell`). |
 
 ## Memory Confinement & Safety Model
 

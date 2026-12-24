@@ -1,68 +1,77 @@
 # PanamaMatrix: Off-Heap Quantitative Pricing Engine
 
-A low-latency, off-heap quantitative pricing engine built with **Java 25**, the **Foreign Function & Memory (FFM) API** (no JNI), the **Java Vector API (SIMD / AVX2)**, **native C**, **LMAX Disruptor**, **JUnit 5**, and **JMH**.
+A low-latency, off-heap quantitative pricing engine built with **Java 25**, the **Foreign Function & Memory (FFM) API** (no JNI), the **Java Vector API (SIMD / AVX2)**, **native C**, **LMAX Disruptor**, **Generational ZGC**, **JUnit 5**, and **JMH**.
 
 **GitHub Repository:** https://github.com/yagnesh747/panama-matrix
 
-## Project Progress
+## Project Status — Complete (Weeks 1–4)
 
-- [x] **Week 1** — Off-heap memory manager (`Arena` / `MemorySegment`), analytical Black-Scholes, scalar Monte Carlo, CLI, JUnit 5 tests. ([WEEK1_REPORT.md](WEEK1_REPORT.md))
-- [x] **Week 2** — AVX2 SIMD vectorization (`FloatVector.SPECIES_256`), native C library via FFM API (no JNI), vector/matrix kernels, JMH benchmarks. ([WEEK2_REPORT.md](WEEK2_REPORT.md), [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md))
-- [x] **Week 3** — LMAX Disruptor market data pipeline, off-heap 32-byte tick store, backpressure drop counting, analytical & vectorized Greeks, end-to-end latency profiling. ([WEEK3_REPORT.md](WEEK3_REPORT.md))
+- [x] **Week 1** — Off-heap memory manager (`Arena` / `MemorySegment`), analytical Black-Scholes, scalar Monte Carlo, JUnit 5 tests. ([WEEK1_REPORT.md](WEEK1_REPORT.md))
+- [x] **Week 2** — AVX2 SIMD vectorization (`FloatVector.SPECIES_256`), native C library via FFM API (no JNI), vector/matrix kernels, JMH benchmarks. ([WEEK2_REPORT.md](WEEK2_REPORT.md))
+- [x] **Week 3** — LMAX Disruptor market data pipeline, off-heap 32-byte tick store, backpressure drop counting, analytical & vectorized Greeks. ([WEEK3_REPORT.md](WEEK3_REPORT.md))
+- [x] **Week 4** — Generational ZGC (`-XX:+UseZGC` on JDK 25), fused zero-allocation hot-path optimization (**3.10× faster pipeline**), separated queue/compute/E2E latency, unified `PricingEngineService`, interactive CLI & shell, multi-fork JMH benchmarks. ([WEEK4_REPORT.md](WEEK4_REPORT.md), [FINAL_PROJECT_REPORT.md](FINAL_PROJECT_REPORT.md))
 
 ## Documentation
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) — System diagrams, memory confinement model, 32-byte off-heap tick layout, design decisions.
-- [SETUP_GUIDE.md](SETUP_GUIDE.md) — Prerequisites, JVM flags, native C build scripts (Windows/Linux/macOS), Maven & CLI commands.
-- [WEEK1_REPORT.md](WEEK1_REPORT.md) — Off-heap memory, Black-Scholes, Monte Carlo results.
-- [WEEK2_REPORT.md](WEEK2_REPORT.md) — SIMD, FFM native C bridge, tolerances.
-- [WEEK3_REPORT.md](WEEK3_REPORT.md) — Disruptor market data pipeline, Greeks units & finite-difference checks, p50/p99/p99.9 latency.
-- [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md) — JMH raw scores and bandwidth vs compute analysis.
+- [FINAL_PROJECT_REPORT.md](FINAL_PROJECT_REPORT.md) — Executive summary, weekly history, final metrics, challenges, limitations.
+- [TECHNICAL_EXPLANATION.md](TECHNICAL_EXPLANATION.md) — Plain-language review & defense guide covering FFM, math formulas, SIMD, Disruptor, and ZGC.
+- [ARCHITECTURE.md](ARCHITECTURE.md) — System diagrams, memory confinement model, 32-byte off-heap record layout.
+- [SETUP_GUIDE.md](SETUP_GUIDE.md) — Build instructions, native C scripts, Generational ZGC launcher scripts, CLI commands.
+- [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md) — Final 2-fork JMH scores, latency breakdown, accuracy table.
+- [WEEK1_REPORT.md](WEEK1_REPORT.md) | [WEEK2_REPORT.md](WEEK2_REPORT.md) | [WEEK3_REPORT.md](WEEK3_REPORT.md) | [WEEK4_REPORT.md](WEEK4_REPORT.md)
 
 ## Quick Start
 
 ```powershell
-# 1. Build the native C library (Windows; Linux/macOS use ./native/build.sh)
+# 1. Build native C library (Windows; Linux/macOS use ./native/build.sh)
 .\native\build.ps1
 
-# 2. Run all 32 JUnit 5 tests (scalar, SIMD, native C FFM, Greeks, Disruptor E2E)
-mvn test
+# 2. Run all 40 JUnit 5 tests (0 skipped)
+mvn clean test
 
-# 3. Build runtime classpath
-mvn -q compile dependency:build-classpath "-Dmdep.outputFile=target\cp.txt"
-$cp = "target\classes;" + (Get-Content target\cp.txt)
-
-# 4. Run CLI commands
-java --add-modules jdk.incubator.vector --enable-native-access=ALL-UNNAMED -cp $cp com.panamamatrix.Main info
-java --add-modules jdk.incubator.vector --enable-native-access=ALL-UNNAMED -cp $cp com.panamamatrix.Main price --spot 100 --strike 100 --rate 0.05 --vol 0.2 --expiry 1.0 --type CALL --paths 1000000 --seed 42
-java --add-modules jdk.incubator.vector --enable-native-access=ALL-UNNAMED -cp $cp com.panamamatrix.Main greeks --spot 100 --strike 100 --rate 0.05 --vol 0.2 --expiry 1.0 --type CALL
-java --add-modules jdk.incubator.vector --enable-native-access=ALL-UNNAMED -cp $cp com.panamamatrix.Main pipeline --ticks 200000 --ring 16384 --store-cap 262144 --policy BLOCK --wait YIELDING
-java --add-modules jdk.incubator.vector --enable-native-access=ALL-UNNAMED -cp $cp com.panamamatrix.Main bench --warmup 2 --measurement 4 --forks 1 --out target\jmh-results.csv
+# 3. Run with Generational ZGC via launcher script
+.\scripts\run-zgc.ps1 -HeapMb 512 info
+.\scripts\run-zgc.ps1 -HeapMb 512 -LogGc gc-stats
+.\scripts\run-zgc.ps1 -HeapMb 512 price --spot 100 --strike 100 --rate 0.05 --vol 0.2 --expiry 1.0 --type CALL --paths 1000000
+.\scripts\run-zgc.ps1 -HeapMb 512 price --mode SIMD --batch 65536 --type CALL
+.\scripts\run-zgc.ps1 -HeapMb 512 greeks --spot 100 --strike 100 --batch 65536
+.\scripts\run-zgc.ps1 -HeapMb 512 pipeline --ticks 200000 --ring 16384 --policy BLOCK --wait YIELDING
+.\scripts\run-zgc.ps1 -HeapMb 512 report --batch 65536 --out target\live-report.md
+.\scripts\run-zgc.ps1 -HeapMb 512 shell
 ```
 
-## Key Benchmark Highlights (i5-12450H, AVX2, JDK 25, GCC 16.2.0)
+*(Linux/macOS: `HEAP_MB=512 ./scripts/run-zgc.sh <command> [flags]`)*
+
+## Final Measured Highlights (i5-12450H, AVX2, Temurin 25.0.3, GCC 16.2.0, ZGC)
+
+### JMH Compute Suite (2 forks × 3 warmup × 5 meas)
 
 | Workload | Java Scalar | Java SIMD (Array) | Java SIMD (Off-Heap) | Native C (FFM) |
 | --- | ---: | ---: | ---: | ---: |
-| Black-Scholes Batch (65,536) | `32,504 us` | **`771 us` (42.1×)** | `1,512 us` (21.5×) | `7,501 us` (4.3×) |
-| MatMul 256×256 | `13,808 us` | `3,689 us` (3.7×) | `4,953 us` (2.8×) | **`2,729 us` (5.1×)** |
-| Vector Add (65,536) | `23.4 us` | `19.7 us` (1.2×) | `20.0 us` (1.2×) | **`19.4 us` (1.2×)** |
-| Vector Mul (65,536) | `11.4 us` | `11.5 us` (1.0×) | **`8.9 us` (1.3×)** | `10.7 us` (1.1×) |
+| Black-Scholes Batch (65,536) | `16,858 us` | **`666 us` (25.3×)** | `680 us` (24.8×) | `5,526 us` (3.1×) |
+| MatMul 256×256 | `10,979 us` | `2,890 us` (3.8×) | `2,620 us` (4.2×) | **`1,345 us` (8.2×)** |
+| Vector Add (65,536) | **`11.6 us`** | `13.8 us` | `11.6 us` | `11.7 us` |
+| Vector Mul (65,536) | **`11.3 us`** | `13.7 us` | `11.5 us` | `11.5 us` |
 
-See [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md) for full error bars, precision notes (`float32` A&S polynomial vs `double` exact `erfc`), and memory-bandwidth vs compute-bound explanations.
+### End-to-End Disruptor Pipeline (`200,000` ticks, 6 instruments)
 
-## End-to-End Market Data Highlights (`200,000` ticks, 6 instruments)
+- **`BLOCK` (`ring=16384`, `YIELDING`, ZGC)**: **`1,663,968 ticks/s`** (3.10× Week 3), `0` drops, `0` GC pauses, compute-only **`p50=0.20 us` / `p95=1.10 us` / `p99=3.00 us`**.
+- **`DROP_NEW` (`ring=64`, `BLOCKING`, ZGC)**: `17,878` published, `182,122` dropped (counted), queue `p50=84.00 us`, `0` GC pauses.
 
-- **`BLOCK` (`ring=16384`, `YIELDING`)**: `200,000` published, `0` dropped, `536,811 ticks/s` (includes queueing wait during burst flood).
-- **`DROP_NEW` (`ring=64`, `BLOCKING`)**: `6,360` published, `193,640` dropped (counted), `3.60 us` min / `150.20 us` p50 latency.
+### Generational ZGC vs G1GC (`512 MiB` heap, on-heap churn)
+
+- **Generational ZGC**: `0.006–0.035 ms` STW pauses observed via `-Xlog:gc,gc+phases=info`.
+- **G1GC**: `4.0 ms` max STW pause (`14 ms` total across `5` pauses).
+- **ParallelGC**: `2.0 ms` max STW pause (`17 ms` total across `11` pauses).
 
 ## Packages
 
-- `com.panamamatrix.memory` — Off-heap `Arena` & `MemorySegment` allocator (up to 2 GiB opt-in + RAM guard)
-- `com.panamamatrix.model` — Immutable domain records & `SymbolRegistry`
-- `com.panamamatrix.pricing` — Analytical BS, SIMD `VectorizedPricingEngine`, scalar/SIMD/FD `GreeksCalculator`
-- `com.panamamatrix.simulation` — Double-accumulated seeded GBM `MonteCarloEngine`
-- `com.panamamatrix.nativeinterop` — Pure FFM API native C loader and downcall handles
-- `com.panamamatrix.marketdata` — Disruptor event/producer/consumer/pipeline, `OffHeapTickStore`, `LatencyHistogram`
-- `com.panamamatrix.benchmark` — Scalar/SIMD `VectorOps` and JMH suite
-- `com.panamamatrix.Main` — CLI entry point
+- `com.panamamatrix.memory` — Off-heap `Arena` / `MemorySegment` allocator (up to 2 GiB opt-in + RAM guard)
+- `com.panamamatrix.model` — Immutable records, `SymbolRegistry`, `ExecutionMode`
+- `com.panamamatrix.pricing` — Analytical BS, SIMD `VectorizedPricingEngine`, `GreeksCalculator` (scalar/SIMD/FD/fused), `PricingEngineService`
+- `com.panamamatrix.simulation` — Seeded GBM `MonteCarloEngine` (`double` accumulation, antithetic)
+- `com.panamamatrix.nativeinterop` — Pure FFM API native C loader & downcall bindings
+- `com.panamamatrix.marketdata` — Disruptor pipeline, `OffHeapTickStore`, `BackpressurePolicy`, `LatencyHistogram`
+- `com.panamamatrix.gc` — `GcConfig`, `GcMonitor`, `GcWorkloadBenchmark`
+- `com.panamamatrix.benchmark` — `VectorOps` & JMH suite (`PanamaMatrixBenchmarks`)
+- `com.panamamatrix.Main` — Professional CLI & interactive shell

@@ -103,6 +103,86 @@ public final class GreeksCalculator {
     }
 
     /**
+     * Zero-allocation fused Black-Scholes price and Greeks calculation written directly into
+     * caller-provided primitive arrays at {@code index}.
+     *
+     * <p>Reuses {@code d1}, {@code d2}, {@code sqrtT}, {@code discountFactor}, and {@code normCdf}
+     * in a single pass—cutting transcendental math work roughly in half and eliminating the
+     * per-tick {@link GreeksResult} allocation on the Disruptor consumer hot path.
+     */
+    public static void calculatePriceAndGreeksInto(
+            double spot,
+            double strike,
+            double rate,
+            double volatility,
+            double timeToExpiry,
+            OptionType type,
+            int index,
+            double[] outSpot,
+            double[] outPrice,
+            double[] outDelta,
+            double[] outGamma,
+            double[] outVega,
+            double[] outThetaPerDay
+    ) {
+        OptionParams.validate(spot, strike, rate, volatility, timeToExpiry, type);
+        outSpot[index] = spot;
+
+        if (timeToExpiry == 0.0) {
+            outPrice[index] = type.payoff(spot, strike);
+            outDelta[index] = type == OptionType.CALL
+                    ? (spot > strike ? 1.0 : (spot < strike ? 0.0 : 0.5))
+                    : (spot < strike ? -1.0 : (spot > strike ? 0.0 : -0.5));
+            outGamma[index] = 0.0;
+            outVega[index] = 0.0;
+            outThetaPerDay[index] = 0.0;
+            return;
+        }
+
+        double discountFactor = Math.exp(-rate * timeToExpiry);
+        if (volatility == 0.0) {
+            double fwd = strike * discountFactor;
+            if (type == OptionType.CALL) {
+                outPrice[index] = Math.max(spot - fwd, 0.0);
+                outDelta[index] = spot > fwd ? 1.0 : (spot < fwd ? 0.0 : 0.5);
+                outThetaPerDay[index] = (spot > fwd ? -rate * fwd : 0.0) / GreeksResult.DAYS_PER_YEAR;
+            } else {
+                outPrice[index] = Math.max(fwd - spot, 0.0);
+                outDelta[index] = spot < fwd ? -1.0 : (spot > fwd ? 0.0 : -0.5);
+                outThetaPerDay[index] = (spot < fwd ? rate * fwd : 0.0) / GreeksResult.DAYS_PER_YEAR;
+            }
+            outGamma[index] = 0.0;
+            outVega[index] = 0.0;
+            return;
+        }
+
+        double sqrtT = Math.sqrt(timeToExpiry);
+        double volSqrtT = volatility * sqrtT;
+        double d1 = (Math.log(spot / strike) + (rate + 0.5 * volatility * volatility) * timeToExpiry) / volSqrtT;
+        double d2 = d1 - volSqrtT;
+        double pdfD1 = BlackScholesPricer.normPdf(d1);
+        double nd1 = BlackScholesPricer.normCdf(d1);
+        double nd2 = BlackScholesPricer.normCdf(d2);
+        double strikeDf = strike * discountFactor;
+        double decayTerm = -(spot * pdfD1 * volatility) / (2.0 * sqrtT);
+
+        outGamma[index] = pdfD1 / (spot * volSqrtT);
+        outVega[index] = spot * pdfD1 * sqrtT;
+
+        if (type == OptionType.CALL) {
+            outPrice[index] = spot * nd1 - strikeDf * nd2;
+            outDelta[index] = nd1;
+            outThetaPerDay[index] = (decayTerm - rate * strikeDf * nd2) / GreeksResult.DAYS_PER_YEAR;
+        } else {
+            double nmd1 = 1.0 - nd1;
+            double nmd2 = 1.0 - nd2;
+            outPrice[index] = strikeDf * nmd2 - spot * nmd1;
+            outDelta[index] = nd1 - 1.0;
+            outThetaPerDay[index] = (decayTerm + rate * strikeDf * nmd2) / GreeksResult.DAYS_PER_YEAR;
+        }
+    }
+
+    /**
      * Central finite-difference Greeks for independent numerical verification.
      */
     public static GreeksResult calculateFiniteDifference(OptionParams params) {

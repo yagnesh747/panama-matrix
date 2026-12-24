@@ -1,0 +1,17 @@
+target/
+native/build/
+*.dll
+*.so
+*.dylib
+*.o
+*.obj
+*.lib
+*.exp
+*.pdb
+*.class
+*.log
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db

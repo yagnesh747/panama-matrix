@@ -10,6 +10,31 @@ A low-latency, off-heap quantitative pricing engine built with **Java 25**, the 
 - [x] **Week 2** — AVX2 SIMD vectorization (`FloatVector.SPECIES_256`), native C library via FFM API (no JNI), vector/matrix kernels, JMH benchmarks. ([WEEK2_REPORT.md](WEEK2_REPORT.md))
 - [x] **Week 3** — LMAX Disruptor market data pipeline, off-heap 32-byte tick store, backpressure drop counting, analytical & vectorized Greeks. ([WEEK3_REPORT.md](WEEK3_REPORT.md))
 - [x] **Week 4** — Generational ZGC (`-XX:+UseZGC` on JDK 25), fused zero-allocation hot-path optimization (**3.10× faster pipeline**), separated queue/compute/E2E latency, unified `PricingEngineService`, interactive CLI & shell, multi-fork JMH benchmarks. ([WEEK4_REPORT.md](WEEK4_REPORT.md), [FINAL_PROJECT_REPORT.md](FINAL_PROJECT_REPORT.md))
+- [x] **Live Dashboard** — Zero-dependency `http://localhost:8080` web UI served by JDK's built-in `HttpServer` with real-time JVM/GC/off-heap telemetry, interactive pricing & Greeks, 4-way batch comparison, continuous LMAX Disruptor market data feed, and rolling SVG charts.
+
+## Live Localhost Dashboard
+
+Start the interactive trading-terminal dashboard under Generational ZGC:
+
+```powershell
+.\scripts\run-zgc.ps1 -HeapMb 512 serve --port 8080
+```
+
+Then open **http://localhost:8080**.
+
+### Dashboard Features & Real Backend Endpoints
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /` | Responsive dark-theme dashboard (`src/main/resources/dashboard.html`, zero external JS/CSS dependencies) |
+| `GET /api/status` | Live JDK version, Generational ZGC status, heap/non-heap/off-heap/total memory, CPU %, GC beans, memory pools, SIMD & native C status, uptime |
+| `GET /api/price` | Dynamic Black-Scholes, seeded Monte Carlo (price, SE, z-score, throughput), and analytical vs finite-difference Greeks (Delta, Gamma, Vega, Theta) |
+| `GET /api/batch` | Live 4-way comparison (`SCALAR`, `SIMD_ARRAY`, `SIMD_OFFHEAP`, `NATIVE_C`) with configurable batch size, CALL/PUT, warmup toggle, speedup, and `max |diff|` |
+| `GET /api/memory` | Allocate (`?action=alloc&mb=64`) or release (`?action=release`) a managed off-heap FFM `MemorySegment` Arena |
+| `GET /api/market/start` / `stop` / `state` | Continuous mock market data feed streaming through LMAX Disruptor & 32-byte off-heap tick ring (symbol, spot, volume, timestamp, ring utilization, drops, p50/p95/p99 latencies) |
+| `GET /api/pipeline` | One-shot burst stress test (50k–200k ticks) with separated Queue Wait, Compute-Only, and End-to-End latencies plus GC deltas |
+
+*(No automated browser screenshot is committed because Chrome remote debugging was unavailable in this environment; all endpoints were verified directly via HTTP and `DashboardServerTest`.)*
 
 ## Documentation
 
@@ -26,10 +51,13 @@ A low-latency, off-heap quantitative pricing engine built with **Java 25**, the 
 # 1. Build native C library (Windows; Linux/macOS use ./native/build.sh)
 .\native\build.ps1
 
-# 2. Run all 40 JUnit 5 tests (0 skipped)
+# 2. Run all 41 JUnit 5 tests (0 skipped)
 mvn clean test
 
-# 3. Run with Generational ZGC via launcher script
+# 3. Launch the live localhost dashboard (http://localhost:8080)
+.\scripts\run-zgc.ps1 -HeapMb 512 serve --port 8080
+
+# 4. Run CLI commands with Generational ZGC via launcher script
 .\scripts\run-zgc.ps1 -HeapMb 512 info
 .\scripts\run-zgc.ps1 -HeapMb 512 -LogGc gc-stats
 .\scripts\run-zgc.ps1 -HeapMb 512 price --spot 100 --strike 100 --rate 0.05 --vol 0.2 --expiry 1.0 --type CALL --paths 1000000
@@ -74,4 +102,5 @@ mvn clean test
 - `com.panamamatrix.marketdata` — Disruptor pipeline, `OffHeapTickStore`, `BackpressurePolicy`, `LatencyHistogram`
 - `com.panamamatrix.gc` — `GcConfig`, `GcMonitor`, `GcWorkloadBenchmark`
 - `com.panamamatrix.benchmark` — `VectorOps` & JMH suite (`PanamaMatrixBenchmarks`)
-- `com.panamamatrix.Main` — Professional CLI & interactive shell
+- `com.panamamatrix.web` — Zero-dependency `DashboardServer` & continuous `LiveMarketFeed`
+- `com.panamamatrix.Main` — Professional CLI, localhost server (`serve`), & interactive shell

@@ -26,6 +26,8 @@ public final class MarketDataConsumer implements EventHandler<MarketDataEvent> {
 
     // Latest outputs per symbol ID (primitive arrays, zero per-tick allocation)
     private final double[] latestPrice;
+    private final int[] latestVolume;
+    private final long[] latestTimestampNanos;
     private final double[] latestOptionPrice;
     private final double[] latestDelta;
     private final double[] latestGamma;
@@ -61,6 +63,8 @@ public final class MarketDataConsumer implements EventHandler<MarketDataEvent> {
 
         int n = instruments.length;
         this.latestPrice = new double[n];
+        this.latestVolume = new int[n];
+        this.latestTimestampNanos = new long[n];
         this.latestOptionPrice = new double[n];
         this.latestDelta = new double[n];
         this.latestGamma = new double[n];
@@ -83,6 +87,8 @@ public final class MarketDataConsumer implements EventHandler<MarketDataEvent> {
 
         // 1. Persist off-heap
         tickStore.store(id, spot, ts, volume, ingress);
+        latestVolume[id] = volume;
+        latestTimestampNanos[id] = ts;
 
         // 2. Fused zero-allocation price + Greeks calculation (single pass, no record object)
         InstrumentSpec spec = instruments[id];
@@ -105,6 +111,14 @@ public final class MarketDataConsumer implements EventHandler<MarketDataEvent> {
 
     public double latestPrice(int symbolId) {
         return latestPrice[symbolId];
+    }
+
+    public int latestVolume(int symbolId) {
+        return latestVolume[symbolId];
+    }
+
+    public long latestTimestampNanos(int symbolId) {
+        return latestTimestampNanos[symbolId];
     }
 
     public double latestOptionPrice(int symbolId) {

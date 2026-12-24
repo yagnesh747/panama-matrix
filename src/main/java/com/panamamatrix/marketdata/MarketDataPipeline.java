@@ -125,6 +125,22 @@ public final class MarketDataPipeline implements AutoCloseable {
         return tickStore;
     }
 
+    public RingBuffer<MarketDataEvent> ringBuffer() {
+        return disruptor.getRingBuffer();
+    }
+
+    public int ringBufferSize() {
+        return disruptor.getRingBuffer().getBufferSize();
+    }
+
+    public long ringRemainingCapacity() {
+        return disruptor.getRingBuffer().remainingCapacity();
+    }
+
+    public SymbolRegistry symbols() {
+        return symbols;
+    }
+
     public LatencyHistogram latencyHistogram() {
         return endToEndLatency;
     }

@@ -1,0 +1,773 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PanamaMatrix — Live Quantitative Pricing Engine</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --bg-grad: #0e1830;
+    --panel: #0f172a;
+    --panel-2: #152038;
+    --panel-3: #1b2946;
+    --border: #233354;
+    --border-soft: rgba(148,163,184,0.14);
+    --text: #e6eeff;
+    --muted: #8ea0c6;
+    --accent: #38bdf8;
+    --indigo: #818cf8;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --rose: #fb7185;
+    --mono: "Cascadia Code", "JetBrains Mono", Consolas, ui-monospace, monospace;
+    --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    font-family: var(--sans);
+    background: radial-gradient(ellipse at top right, var(--bg-grad), var(--bg) 52%);
+    color: var(--text);
+    min-height: 100vh;
+    line-height: 1.42;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Topbar */
+  .topbar {
+    position: sticky; top: 0; z-index: 40;
+    background: rgba(7,11,20,0.88);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 24px;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .logo {
+    width: 34px; height: 34px; border-radius: 9px;
+    background: linear-gradient(135deg, #0ea5e9, #6366f1);
+    display: grid; place-items: center; font-weight: 800; font-family: var(--mono); font-size: 0.92rem;
+    box-shadow: 0 0 18px rgba(56,189,248,0.3);
+  }
+  .brand h1 { font-size: 1.1rem; letter-spacing: -0.02em; }
+  .brand h1 span { color: var(--accent); }
+  .brand p { font-size: 0.72rem; color: var(--muted); }
+  .nav { display: flex; flex-wrap: wrap; gap: 6px; }
+  .nav a {
+    color: var(--muted); text-decoration: none; font-size: 0.78rem; font-weight: 500;
+    padding: 6px 10px; border-radius: 7px; border: 1px solid transparent; transition: all 0.15s;
+  }
+  .nav a:hover { color: var(--text); background: var(--panel); border-color: var(--border); }
+  .top-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pill {
+    font-family: var(--mono); font-size: 0.72rem; padding: 4px 10px; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--border); display: inline-flex; align-items: center; gap: 6px;
+  }
+  .pill.ok { border-color: rgba(52,211,153,0.4); color: var(--green); }
+  .pill.info { border-color: rgba(56,189,248,0.4); color: var(--accent); }
+  .pill.warn { border-color: rgba(251,191,36,0.4); color: var(--amber); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .dot.pulse { animation: pulse 1.6s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }
+
+  .container { max-width: 1360px; margin: 0 auto; padding: 18px 22px 32px; }
+
+  /* KPI Strip */
+  .kpi-strip {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin-bottom: 18px;
+  }
+  .kpi {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 13px 15px; transition: border-color 0.2s;
+  }
+  .kpi:hover { border-color: rgba(56,189,248,0.45); }
+  .kpi .lbl { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .kpi .num { font-family: var(--mono); font-size: 1.22rem; font-weight: 700; margin-top: 4px; }
+  .kpi .sub { font-family: var(--mono); font-size: 0.71rem; color: var(--muted); margin-top: 2px; }
+
+  /* Layout Grid */
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+  @media (max-width: 1024px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 18px 20px; box-shadow: 0 8px 24px rgba(0,0,0,0.22);
+  }
+  .card.full { grid-column: 1 / -1; }
+  .card-head {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+    margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--border-soft);
+  }
+  .card-head h2 { font-size: 0.98rem; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; }
+  .card-head small { color: var(--muted); font-size: 0.74rem; font-weight: 400; }
+
+  /* Forms & Buttons */
+  .controls {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 10px; margin-bottom: 12px;
+  }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 0.7rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  input, select {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 7px 9px; font-family: var(--mono); font-size: 0.83rem; outline: none; transition: border-color 0.15s;
+  }
+  input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(56,189,248,0.15); }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button {
+    background: linear-gradient(135deg, #0ea5e9, #2563eb); color: #fff; border: none;
+    border-radius: 8px; padding: 8px 14px; font-size: 0.82rem; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px; transition: opacity 0.15s, transform 0.08s;
+  }
+  button:hover:not(:disabled) { opacity: 0.92; }
+  button:active:not(:disabled) { transform: scale(0.98); }
+  button:disabled { opacity: 0.55; cursor: wait; }
+  button.secondary { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); }
+  button.danger { background: linear-gradient(135deg, #e11d48, #be123c); }
+  button.success { background: linear-gradient(135deg, #059669, #047857); }
+  .spinner {
+    width: 12px; height: 12px; border: 2px solid rgba(255,255,255,0.35); border-top-color: #fff;
+    border-radius: 50%; animation: spin 0.7s linear infinite; display: inline-block;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Result Cards */
+  .mini-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 9px; margin-top: 12px;
+  }
+  .mini {
+    background: var(--panel-2); border: 1px solid var(--border-soft); border-radius: 9px; padding: 9px 11px;
+  }
+  .mini .k { font-size: 0.66rem; text-transform: uppercase; color: var(--muted); letter-spacing: 0.04em; }
+  .mini .v { font-family: var(--mono); font-size: 0.98rem; font-weight: 700; margin-top: 2px; }
+  .mini .s { font-family: var(--mono); font-size: 0.69rem; color: var(--green); margin-top: 1px; }
+
+  /* Tables */
+  .table-wrap { overflow-x: auto; margin-top: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+  th, td {
+    padding: 7px 10px; text-align: right; border-bottom: 1px solid var(--border-soft); font-family: var(--mono); white-space: nowrap;
+  }
+  th:first-child, td:first-child { text-align: left; font-family: var(--sans); }
+  th { font-size: 0.68rem; text-transform: uppercase; color: var(--muted); letter-spacing: 0.05em; font-family: var(--sans); }
+  tbody tr:hover { background: rgba(56,189,248,0.04); }
+  .up { color: var(--green); transition: color 0.3s; }
+  .down { color: var(--rose); transition: color 0.3s; }
+
+  /* Bars & Gauges */
+  .bar-row { margin: 9px 0; }
+  .bar-meta { display: flex; justify-content: space-between; font-size: 0.79rem; font-family: var(--mono); margin-bottom: 4px; }
+  .bar-track { height: 12px; background: var(--panel-2); border-radius: 999px; overflow: hidden; border: 1px solid var(--border-soft); }
+  .bar-fill { height: 100%; border-radius: 999px; transition: width 0.35s ease; }
+
+  /* Charts */
+  .charts-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 10px; }
+  @media (max-width: 820px) { .charts-2 { grid-template-columns: 1fr; } }
+  .chart-box {
+    background: var(--panel-2); border: 1px solid var(--border-soft); border-radius: 10px; padding: 12px 14px;
+  }
+  .chart-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 0.76rem; color: var(--muted); }
+  .chart-legend { display: flex; gap: 12px; font-family: var(--mono); font-size: 0.7rem; }
+  .chart-legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .swatch { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+  svg.spark { width: 100%; height: 118px; display: block; }
+
+  .error-box {
+    background: rgba(251,113,133,0.12); border: 1px solid rgba(251,113,133,0.45);
+    color: var(--rose); border-radius: 8px; padding: 8px 11px; font-family: var(--mono);
+    font-size: 0.78rem; margin-top: 10px; display: none;
+  }
+  .note { font-size: 0.72rem; color: var(--muted); margin-top: 10px; }
+  footer {
+    text-align: center; color: var(--muted); font-size: 0.75rem; padding: 18px 0 6px;
+    border-top: 1px solid var(--border-soft); margin-top: 16px;
+  }
+  footer a { color: var(--accent); text-decoration: none; }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">PM</div>
+    <div>
+      <h1>Panama<span>Matrix</span> Live Engine</h1>
+      <p>Off-Heap Quantitative Pricing · FFM API · AVX2 SIMD · Native C · LMAX Disruptor · Generational ZGC</p>
+    </div>
+  </div>
+  <nav class="nav">
+    <a href="#sec-pricing">Pricing &amp; Greeks</a>
+    <a href="#sec-bench">Benchmarks</a>
+    <a href="#sec-market">Market Data</a>
+    <a href="#sec-jvm">JVM &amp; Memory</a>
+  </nav>
+  <div class="top-right">
+    <span class="pill info" id="pill-jdk">JDK —</span>
+    <span class="pill ok" id="pill-gc"><span class="dot pulse"></span>GC —</span>
+    <span class="pill ok" id="pill-simd">SIMD —</span>
+    <span class="pill ok" id="pill-nat">Native C —</span>
+    <button class="secondary" style="padding:5px 10px;font-size:0.74rem;" id="btn-autorefresh" onclick="toggleAutoRefresh()">Auto: ON</button>
+  </div>
+</header>
+
+<main class="container">
+  <!-- System KPI Strip -->
+  <section class="kpi-strip">
+    <div class="kpi"><div class="lbl">Heap Used / Max</div><div class="num" id="k-heap">—</div><div class="sub" id="k-heap-sub">—</div></div>
+    <div class="kpi"><div class="lbl">Off-Heap Memory</div><div class="num" id="k-offheap">—</div><div class="sub" id="k-offheap-sub">—</div></div>
+    <div class="kpi"><div class="lbl">Total Allocated</div><div class="num" id="k-total-mem">—</div><div class="sub" id="k-ram-sub">—</div></div>
+    <div class="kpi"><div class="lbl">CPU Utilization</div><div class="num" id="k-cpu">—</div><div class="sub" id="k-cpu-sub">—</div></div>
+    <div class="kpi"><div class="lbl">GC Pauses / Cycles</div><div class="num" id="k-gc">—</div><div class="sub" id="k-gc-sub">—</div></div>
+    <div class="kpi"><div class="lbl">Engine Uptime</div><div class="num" id="k-uptime">—</div><div class="sub" id="k-os-sub">—</div></div>
+  </section>
+
+  <!-- Row 1: Pricing & Greeks + 4-Way Benchmarks -->
+  <div class="grid">
+    <!-- Option Pricing & Greeks -->
+    <section class="card" id="sec-pricing">
+      <div class="card-head">
+        <h2>Option Pricing &amp; Greeks <small>Analytical BS · Seeded MC · Central FD</small></h2>
+        <span class="pill info" id="price-timing">—</span>
+      </div>
+      <div class="controls">
+        <label>Option Type <select id="opt-type"><option value="CALL">CALL</option><option value="PUT">PUT</option></select></label>
+        <label>Spot (S) <input id="opt-s" type="number" step="1" value="100" /></label>
+        <label>Strike (K) <input id="opt-k" type="number" step="1" value="100" /></label>
+        <label>Rate (r) <input id="opt-r" type="number" step="0.005" value="0.05" /></label>
+        <label>Volatility (σ) <input id="opt-v" type="number" step="0.01" value="0.20" /></label>
+        <label>Expiry (T yrs) <input id="opt-t" type="number" step="0.1" value="1.0" /></label>
+        <label>MC Paths <input id="opt-paths" type="number" step="50000" value="250000" /></label>
+        <label>RNG Seed <input id="opt-seed" type="number" value="42" /></label>
+      </div>
+      <div class="btn-row">
+        <button id="btn-price" onclick="runPrice()">Calculate Price &amp; Greeks</button>
+        <button class="secondary" onclick="loadPreset('ATM')">ATM Call</button>
+        <button class="secondary" onclick="loadPreset('HULL')">Hull Put</button>
+        <button class="secondary" onclick="loadPreset('ZERO_VOL')">Zero Vol Edge</button>
+      </div>
+      <div id="price-err" class="error-box"></div>
+      <div class="mini-grid" id="price-cards"></div>
+      <div class="table-wrap">
+        <table id="greeks-table" style="display:none">
+          <thead><tr><th>Greek &amp; Unit</th><th>Analytical</th><th>Finite Diff</th><th>|Diff|</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 4-Way Benchmark Comparison -->
+    <section class="card" id="sec-bench">
+      <div class="card-head">
+        <h2>Batch Execution Comparison <small>Scalar · SIMD Array · SIMD Off-Heap · Native C</small></h2>
+        <span class="pill ok" id="bench-status">Live Backend</span>
+      </div>
+      <div class="controls">
+        <label>Batch Size <select id="bat-size">
+          <option value="16384">16,384</option>
+          <option value="65536" selected>65,536</option>
+          <option value="131072">131,072</option>
+          <option value="262144">262,144</option>
+        </select></label>
+        <label>Option Type <select id="bat-type"><option value="CALL">CALL</option><option value="PUT">PUT</option></select></label>
+        <label>JIT Warmup <select id="bat-warm"><option value="true" selected>Warmed (best of 3)</option><option value="false">Cold Single-Shot</option></select></label>
+      </div>
+      <div class="btn-row">
+        <button id="btn-batch" onclick="runBatch()">Run 4-Way Benchmark</button>
+      </div>
+      <div id="batch-err" class="error-box"></div>
+      <div id="batch-bars" style="margin-top:14px"></div>
+      <div class="table-wrap">
+        <table id="batch-table" style="display:none">
+          <thead><tr><th>Backend</th><th>Time (ms)</th><th>Throughput</th><th>Speedup</th><th>Max |Diff|</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="note">
+        Real backend timings from this JVM. SIMD backends compute float32 using Abramowitz &amp; Stegun 7.1.26 polynomial CDF (tolerance ≤ 2e-3); Scalar &amp; Native C compute double-precision exact <code>erfc()</code>.
+      </p>
+    </section>
+  </div>
+
+  <!-- Row 2: Live Market Data Monitoring (LMAX Disruptor) -->
+  <section class="card full" id="sec-market" style="margin-bottom:16px">
+    <div class="card-head">
+      <h2>Live Market Data Feed &amp; Disruptor Pipeline <small>32-Byte Off-Heap Tick Ring · Fused Zero-Alloc Price &amp; Greeks</small></h2>
+      <span class="pill warn" id="feed-pill"><span class="dot"></span>IDLE</span>
+    </div>
+    <div class="controls" style="max-width:980px">
+      <label>Live Feed Rate <select id="live-rate">
+        <option value="200">200 ticks/s</option>
+        <option value="2000" selected>2,000 ticks/s</option>
+        <option value="15000">15,000 ticks/s</option>
+        <option value="60000">60,000 ticks/s</option>
+      </select></label>
+      <label>Ring Size <select id="live-ring">
+        <option value="64">64 (stress)</option>
+        <option value="4096" selected>4,096</option>
+        <option value="16384">16,384</option>
+      </select></label>
+      <label>Backpressure <select id="live-policy">
+        <option value="DROP_NEW" selected>DROP_NEW</option>
+        <option value="BLOCK">BLOCK (0 drops)</option>
+        <option value="RETRY_THEN_DROP">RETRY_THEN_DROP</option>
+      </select></label>
+      <label>Option Type <select id="live-type"><option value="CALL">CALL</option><option value="PUT">PUT</option></select></label>
+      <label>Burst Size <select id="burst-ticks">
+        <option value="50000">50,000</option>
+        <option value="100000" selected>100,000</option>
+        <option value="200000">200,000</option>
+      </select></label>
+    </div>
+    <div class="btn-row">
+      <button class="success" id="btn-live-start" onclick="startLiveFeed()">Start Live Feed</button>
+      <button class="danger" id="btn-live-stop" onclick="stopLiveFeed()" disabled>Stop Feed</button>
+      <button id="btn-burst" onclick="runPipelineBurst()">Run Burst Stress Test</button>
+    </div>
+    <div id="mkt-err" class="error-box"></div>
+
+    <div class="mini-grid" id="mkt-cards">
+      <div class="mini"><div class="k">Incoming Ticks</div><div class="v" id="m-in">0</div><div class="s" id="m-rate">idle</div></div>
+      <div class="mini"><div class="k">Processed Ticks</div><div class="v" id="m-proc">0</div><div class="s" id="m-oh">off-heap: 0</div></div>
+      <div class="mini"><div class="k">Dropped Ticks</div><div class="v" id="m-drop">0</div><div class="s" id="m-pol">—</div></div>
+      <div class="mini"><div class="k">Ring Utilization</div><div class="v" id="m-util">0.0%</div><div class="s" id="m-ring-sub">0 / 0 slots</div></div>
+      <div class="mini"><div class="k">Compute p50 / p99</div><div class="v" id="m-comp">—</div><div class="s" id="m-comp-sub">pure store + BS + Greeks</div></div>
+      <div class="mini"><div class="k">E2E p50 / p95 / p99</div><div class="v" id="m-e2e">—</div><div class="s" id="m-q-sub">includes queue wait</div></div>
+    </div>
+
+    <div class="bar-row" style="margin-top:12px">
+      <div class="bar-meta"><span>Ring Buffer Utilization</span><span id="ring-bar-lbl">0.0%</span></div>
+      <div class="bar-track"><div class="bar-fill" id="ring-bar" style="width:0%;background:linear-gradient(90deg,#34d399,#38bdf8)"></div></div>
+    </div>
+
+    <div class="table-wrap">
+      <table id="mkt-table">
+        <thead><tr><th>Symbol</th><th>Latest Spot</th><th>Volume</th><th>Timestamp</th><th>Option Price</th><th>Delta</th><th>Gamma</th><th>Vega</th><th>Theta/day</th></tr></thead>
+        <tbody><tr><td colspan="9" style="text-align:center;color:var(--muted);padding:16px">Click <b>Start Live Feed</b> or <b>Run Burst Stress Test</b> to stream real Disruptor ticks.</td></tr></tbody>
+      </table>
+    </div>
+    <div class="table-wrap" id="lat-wrap" style="display:none">
+      <table id="lat-table">
+        <thead><tr><th>Latency Stage (µs)</th><th>p50</th><th>p95</th><th>p99</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Row 3: Dedicated JVM, GC & Off-Heap Memory Monitoring -->
+  <section class="card full" id="sec-jvm">
+    <div class="card-head">
+      <h2>JVM, Generational ZGC &amp; Off-Heap Memory Monitoring <small>Live JMX Telemetry &amp; Rolling Charts</small></h2>
+      <div class="btn-row">
+        <select id="alloc-mb" style="padding:5px 8px;font-size:0.76rem">
+          <option value="16">16 MiB</option>
+          <option value="64" selected>64 MiB</option>
+          <option value="128">128 MiB</option>
+          <option value="256">256 MiB</option>
+        </select>
+        <button class="secondary" style="padding:5px 10px;font-size:0.76rem" onclick="allocOffHeap()">Allocate Off-Heap Arena</button>
+        <button class="secondary" style="padding:5px 10px;font-size:0.76rem" onclick="releaseOffHeap()">Release Arena</button>
+      </div>
+    </div>
+    <div id="mem-err" class="error-box"></div>
+
+    <div class="charts-2">
+      <div class="chart-box">
+        <div class="chart-head">
+          <span>Memory Usage History (MiB)</span>
+          <div class="chart-legend">
+            <span><i class="swatch" style="background:#38bdf8"></i>Heap Used</span>
+            <span><i class="swatch" style="background:#34d399"></i>Off-Heap</span>
+          </div>
+        </div>
+        <svg class="spark" id="chart-mem" viewBox="0 0 480 118" preserveAspectRatio="none"></svg>
+      </div>
+      <div class="chart-box">
+        <div class="chart-head">
+          <span>CPU Utilization History (%)</span>
+          <div class="chart-legend">
+            <span><i class="swatch" style="background:#818cf8"></i>JVM Process</span>
+            <span><i class="swatch" style="background:#fbbf24"></i>System Total</span>
+          </div>
+        </div>
+        <svg class="spark" id="chart-cpu" viewBox="0 0 480 118" preserveAspectRatio="none"></svg>
+      </div>
+    </div>
+
+    <div class="charts-2" style="margin-top:14px">
+      <div class="table-wrap" style="margin-top:0">
+        <table id="gc-beans-table">
+          <thead><tr><th>GC Collector Bean</th><th>Count</th><th>Time (ms)</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="table-wrap" style="margin-top:0">
+        <table id="mem-pools-table">
+          <thead><tr><th>Memory Pool</th><th>Type</th><th>Used (MiB)</th><th>Committed</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    PanamaMatrix Live Dashboard · Served directly by Java 25 <code>com.sun.net.httpserver.HttpServer</code> (zero external JS/CSS dependencies) ·
+    <a href="https://github.com/yagnesh747/panama-matrix" target="_blank" rel="noreferrer">github.com/yagnesh747/panama-matrix</a>
+  </footer>
+</main>
+
+<script>
+const fmtNum = (n, d=2) => Number.isFinite(Number(n)) ? Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '—';
+const fmtInt = (n) => Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('en-US') : '—';
+const fmtUptime = (ms) => {
+  const s = Math.floor(ms / 1000);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return h > 0 ? `${h}h ${m}m ${sec}s` : m > 0 ? `${m}m ${sec}s` : `${sec}s`;
+};
+const fmtTime = (epochMs) => epochMs > 0 ? new Date(epochMs).toLocaleTimeString('en-US', { hour12: false }) + '.' + String(epochMs % 1000).padStart(3,'0') : '—';
+
+const MAX_HIST = 48;
+const histHeap = [], histOff = [], histProcCpu = [], histSysCpu = [];
+let autoRefresh = true;
+let livePolling = null;
+
+function pushHist(arr, val) {
+  arr.push(Number.isFinite(val) && val >= 0 ? val : 0);
+  if (arr.length > MAX_HIST) arr.shift();
+}
+
+function drawSpark(svgId, seriesA, seriesB, colorA, colorB, forcedMax) {
+  const svg = document.getElementById(svgId);
+  const w = 480, h = 118, pad = 10;
+  const maxVal = forcedMax || Math.max(10, ...seriesA, ...seriesB) * 1.15;
+  const grid = [0.25, 0.5, 0.75, 1.0].map(f => {
+    const y = h - pad - f * (h - 2*pad);
+    const lbl = (maxVal * f).toFixed(forcedMax ? 0 : 1);
+    return `<line x1="0" y1="${y.toFixed(1)}" x2="${w}" y2="${y.toFixed(1)}" stroke="rgba(148,163,184,0.12)" stroke-dasharray="3,4"/>
+            <text x="4" y="${(y - 2).toFixed(1)}" fill="#64748b" font-size="9" font-family="monospace">${lbl}</text>`;
+  }).join('');
+
+  const toPath = (arr) => {
+    if (arr.length < 2) return '';
+    return arr.map((v, i) => {
+      const x = (i / (MAX_HIST - 1)) * w;
+      const y = h - pad - (Math.min(v, maxVal) / maxVal) * (h - 2*pad);
+      return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+  };
+
+  const pA = toPath(seriesA), pB = toPath(seriesB);
+  const areaA = pA ? `${pA} L${(((seriesA.length - 1)/(MAX_HIST - 1))*w).toFixed(1)},${h - pad} L0,${h - pad} Z` : '';
+  svg.innerHTML = grid +
+    (areaA ? `<path d="${areaA}" fill="${colorA}" fill-opacity="0.12"/>` : '') +
+    (pA ? `<path d="${pA}" fill="none" stroke="${colorA}" stroke-width="2" stroke-linejoin="round"/>` : '') +
+    (pB ? `<path d="${pB}" fill="none" stroke="${colorB}" stroke-width="1.8" stroke-dasharray="4,2" stroke-linejoin="round"/>` : '');
+}
+
+function showErr(id, msg) {
+  const el = document.getElementById(id);
+  if (!msg) { el.style.display = 'none'; el.textContent = ''; }
+  else { el.style.display = 'block'; el.textContent = 'Error: ' + msg; }
+}
+
+function setLoading(btnId, loading, label) {
+  const b = document.getElementById(btnId);
+  b.disabled = loading;
+  b.innerHTML = loading ? `<span class="spinner"></span> Running...` : label;
+}
+
+async function loadStatus() {
+  try {
+    const r = await fetch('/api/status');
+    const s = await r.json();
+    if (!r.ok) return;
+
+    document.getElementById('pill-jdk').textContent = `JDK ${s.javaVersion}`;
+    document.getElementById('pill-gc').innerHTML = `<span class="dot pulse"></span>${s.gcFamily}`;
+    document.getElementById('pill-simd').textContent = `AVX2 ${s.vectorBits}b (${s.floatLanes}L)`;
+    document.getElementById('pill-simd').className = `pill ${s.simd256 ? 'ok' : 'warn'}`;
+    document.getElementById('pill-nat').textContent = `Native C: ${s.nativeAvailable ? 'LOADED' : 'OFF'}`;
+    document.getElementById('pill-nat').className = `pill ${s.nativeAvailable ? 'ok' : 'warn'}`;
+
+    document.getElementById('k-heap').textContent = `${fmtNum(s.heapUsedMiB,1)} / ${fmtNum(s.heapMaxMiB,0)} MiB`;
+    document.getElementById('k-heap-sub').textContent = `committed ${fmtNum(s.heapCommittedMiB,0)} MiB · non-heap ${fmtNum(s.nonHeapUsedMiB,1)}`;
+    document.getElementById('k-offheap').textContent = `${fmtNum(s.offHeapTotalMiB,2)} MiB`;
+    document.getElementById('k-offheap-sub').textContent = `arena ${fmtNum(s.offHeapArenaMiB,1)} · feed ${fmtNum(s.offHeapFeedMiB,1)} · direct ${fmtNum(s.directBufferMiB,1)}`;
+    document.getElementById('k-total-mem').textContent = `${fmtNum(s.totalAllocatedMiB,0)} MiB`;
+    document.getElementById('k-ram-sub').textContent = `free RAM ${fmtNum(s.freeRamMiB,0)} / ${fmtNum(s.totalRamMiB,0)} MiB`;
+    document.getElementById('k-cpu').textContent = s.processCpuPct >= 0 ? `${fmtNum(s.processCpuPct,1)}%` : 'N/A';
+    document.getElementById('k-cpu-sub').textContent = `sys ${s.systemCpuPct >= 0 ? fmtNum(s.systemCpuPct,1)+'%' : 'N/A'} · ${s.cores} cores`;
+    document.getElementById('k-gc').textContent = `${s.gcPauseCount} (${s.gcPauseMs} ms)`;
+    document.getElementById('k-gc-sub').textContent = `cycles ${s.gcCycleCount} (${s.gcCycleMs} ms)`;
+    document.getElementById('k-uptime').textContent = fmtUptime(s.uptimeMs);
+    document.getElementById('k-os-sub').textContent = s.os;
+
+    pushHist(histHeap, s.heapUsedMiB);
+    pushHist(histOff, s.offHeapTotalMiB);
+    pushHist(histProcCpu, s.processCpuPct);
+    pushHist(histSysCpu, s.systemCpuPct);
+    drawSpark('chart-mem', histHeap, histOff, '#38bdf8', '#34d399', null);
+    drawSpark('chart-cpu', histProcCpu, histSysCpu, '#818cf8', '#fbbf24', 100);
+
+    document.querySelector('#gc-beans-table tbody').innerHTML = s.gcBeans.map(b =>
+      `<tr><td>${b.name}</td><td>${fmtInt(b.count)}</td><td>${fmtInt(b.timeMs)}</td></tr>`
+    ).join('');
+    document.querySelector('#mem-pools-table tbody').innerHTML = s.pools.map(p =>
+      `<tr><td>${p.name}</td><td>${p.type}</td><td>${fmtNum(p.usedMiB,2)}</td><td>${fmtNum(p.committedMiB,1)}</td></tr>`
+    ).join('');
+  } catch (e) { console.error(e); }
+}
+
+function toggleAutoRefresh() {
+  autoRefresh = !autoRefresh;
+  document.getElementById('btn-autorefresh').textContent = `Auto: ${autoRefresh ? 'ON' : 'OFF'}`;
+}
+
+function loadPreset(kind) {
+  if (kind === 'ATM') {
+    opt('CALL', 100, 100, 0.05, 0.20, 1.0, 250000, 42);
+  } else if (kind === 'HULL') {
+    opt('PUT', 42, 40, 0.10, 0.20, 0.5, 250000, 42);
+  } else {
+    opt('CALL', 100, 95, 0.05, 0.0, 1.0, 50000, 42);
+  }
+  runPrice();
+}
+function opt(t,s,k,r,v,e,p,seed) {
+  document.getElementById('opt-type').value = t;
+  document.getElementById('opt-s').value = s;
+  document.getElementById('opt-k').value = k;
+  document.getElementById('opt-r').value = r;
+  document.getElementById('opt-v').value = v;
+  document.getElementById('opt-t').value = e;
+  document.getElementById('opt-paths').value = p;
+  document.getElementById('opt-seed').value = seed;
+}
+
+async function runPrice() {
+  showErr('price-err', '');
+  setLoading('btn-price', true, 'Calculate Price & Greeks');
+  try {
+    const q = new URLSearchParams({
+      type: document.getElementById('opt-type').value,
+      spot: document.getElementById('opt-s').value,
+      strike: document.getElementById('opt-k').value,
+      rate: document.getElementById('opt-r').value,
+      vol: document.getElementById('opt-v').value,
+      expiry: document.getElementById('opt-t').value,
+      paths: document.getElementById('opt-paths').value,
+      seed: document.getElementById('opt-seed').value
+    });
+    const r = await fetch('/api/price?' + q);
+    const d = await r.json();
+    if (!r.ok) { showErr('price-err', d.error || 'Pricing failed'); return; }
+
+    document.getElementById('price-timing').textContent = `BS ${fmtNum(d.bs.elapsedMs,3)} ms · MC ${fmtNum(d.mc.elapsedMs,1)} ms`;
+    document.getElementById('price-cards').innerHTML = `
+      <div class="mini"><div class="k">Black-Scholes</div><div class="v">${fmtNum(d.bs.price,4)}</div><div class="s">analytical exact</div></div>
+      <div class="mini"><div class="k">Monte Carlo (${fmtInt(d.mc.paths)})</div><div class="v">${fmtNum(d.mc.price,4)}</div><div class="s">${fmtNum(d.mc.zScore,3)}σ from BS</div></div>
+      <div class="mini"><div class="k">MC Std Error</div><div class="v">${d.mc.stdError.toExponential(2)}</div><div class="s">|err| ${d.mc.absError.toExponential(2)}</div></div>
+      <div class="mini"><div class="k">MC Throughput</div><div class="v">${fmtNum(d.mc.throughput/1e6,2)}M/s</div><div class="s">antithetic=${d.mc.antithetic}</div></div>
+    `;
+    const g = d.greeks;
+    const rows = [
+      ['Delta (∂V/∂S)', g.delta, g.deltaFd],
+      ['Gamma (∂²V/∂S²)', g.gamma, g.gammaFd],
+      ['Vega (per 1.00 vol)', g.vega, g.vegaFd],
+      ['Vega (per 1% vol)', g.vegaPerPct, g.vegaFd * 0.01],
+      ['Theta (per year)', g.thetaYear, g.thetaYearFd],
+      ['Theta (per day / 365)', g.thetaDay, g.thetaDayFd]
+    ];
+    document.querySelector('#greeks-table tbody').innerHTML = rows.map(([n,a,fd]) =>
+      `<tr><td>${n}</td><td>${fmtNum(a,6)}</td><td>${fmtNum(fd,6)}</td><td>${Math.abs(a-fd).toExponential(2)}</td></tr>`
+    ).join('');
+    document.getElementById('greeks-table').style.display = 'table';
+    loadStatus();
+  } catch (e) { showErr('price-err', e.message); }
+  finally { setLoading('btn-price', false, 'Calculate Price & Greeks'); }
+}
+
+async function runBatch() {
+  showErr('batch-err', '');
+  setLoading('btn-batch', true, 'Run 4-Way Benchmark');
+  try {
+    const size = document.getElementById('bat-size').value;
+    const type = document.getElementById('bat-type').value;
+    const warm = document.getElementById('bat-warm').value;
+    const r = await fetch(`/api/batch?size=${size}&type=${type}&warmup=${warm}`);
+    const d = await r.json();
+    if (!r.ok) { showErr('batch-err', d.error || 'Benchmark failed'); return; }
+
+    document.getElementById('bench-status').textContent = `${fmtInt(d.batchSize)} ${d.type} (${d.warmed ? 'warmed' : 'cold'})`;
+    const maxTp = Math.max(...d.results.map(x => x.throughput), 1);
+    const colors = {
+      SCALAR: 'linear-gradient(90deg,#475569,#64748b)',
+      SIMD_ARRAY: 'linear-gradient(90deg,#10b981,#34d399)',
+      SIMD_OFFHEAP: 'linear-gradient(90deg,#06b6d4,#22d3ee)',
+      NATIVE_C: 'linear-gradient(90deg,#6366f1,#818cf8)'
+    };
+    document.getElementById('batch-bars').innerHTML = d.results.map(x => `
+      <div class="bar-row">
+        <div class="bar-meta"><span><b>${x.mode}</b></span><span>${fmtNum(x.throughput/1e6,2)}M opts/s · ${fmtNum(x.speedup,2)}×</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:${(x.throughput/maxTp*100).toFixed(1)}%;background:${colors[x.mode]||'#38bdf8'}"></div></div>
+      </div>
+    `).join('');
+    document.querySelector('#batch-table tbody').innerHTML = d.results.map(x =>
+      `<tr><td><b>${x.mode}</b></td><td>${fmtNum(x.elapsedMs,3)}</td><td>${fmtInt(x.throughput)} /s</td><td>${fmtNum(x.speedup,2)}×</td><td>${x.maxDiff.toExponential(2)}</td></tr>`
+    ).join('');
+    document.getElementById('batch-table').style.display = 'table';
+    loadStatus();
+  } catch (e) { showErr('batch-err', e.message); }
+  finally { setLoading('btn-batch', false, 'Run 4-Way Benchmark'); }
+}
+
+function renderMarketState(d) {
+  const pill = document.getElementById('feed-pill');
+  pill.className = `pill ${d.running ? 'ok' : 'warn'}`;
+  pill.innerHTML = `<span class="dot ${d.running ? 'pulse' : ''}"></span>${d.running ? 'STREAMING ' + fmtInt(d.rate) + '/s' : 'IDLE'}`;
+  document.getElementById('btn-live-start').disabled = d.running;
+  document.getElementById('btn-live-stop').disabled = !d.running;
+
+  document.getElementById('m-in').textContent = fmtInt(d.incoming);
+  document.getElementById('m-rate').textContent = d.running ? `uptime ${fmtUptime(d.uptimeMs)}` : 'stopped';
+  document.getElementById('m-proc').textContent = fmtInt(d.processed);
+  document.getElementById('m-oh').textContent = `off-heap: ${fmtInt(d.offHeapStored)} (${fmtNum(d.offHeapMiB,1)} MiB)`;
+  document.getElementById('m-drop').textContent = fmtInt(d.dropped);
+  document.getElementById('m-drop').style.color = d.dropped > 0 ? 'var(--amber)' : 'var(--green)';
+  document.getElementById('m-pol').textContent = `${d.policy}`;
+  const used = Math.max(0, d.ringSize - d.ringRemaining);
+  document.getElementById('m-util').textContent = `${fmtNum(d.ringUtilPct,1)}%`;
+  document.getElementById('m-ring-sub').textContent = `${fmtInt(used)} / ${fmtInt(d.ringSize)} slots`;
+  document.getElementById('ring-bar').style.width = `${Math.min(100, d.ringUtilPct).toFixed(1)}%`;
+  document.getElementById('ring-bar-lbl').textContent = `${fmtNum(d.ringUtilPct,1)}%`;
+
+  document.getElementById('m-comp').textContent = `${fmtNum(d.compute.p50,2)} / ${fmtNum(d.compute.p99,2)} µs`;
+  document.getElementById('m-comp-sub').textContent = `p95=${fmtNum(d.compute.p95,2)} µs`;
+  document.getElementById('m-e2e').textContent = `${fmtNum(d.e2e.p50,1)} / ${fmtNum(d.e2e.p95,1)} / ${fmtNum(d.e2e.p99,1)}`;
+  document.getElementById('m-q-sub').textContent = `queue p50=${fmtNum(d.queue.p50,1)} µs`;
+
+  if (d.tickers && d.tickers.length > 0) {
+    document.querySelector('#mkt-table tbody').innerHTML = d.tickers.map(t => {
+      const cls = t.spot > t.prevSpot ? 'up' : (t.spot < t.prevSpot ? 'down' : '');
+      const arrow = t.spot > t.prevSpot ? '▲ ' : (t.spot < t.prevSpot ? '▼ ' : '');
+      return `<tr>
+        <td><b>${t.symbol}</b></td>
+        <td class="${cls}">${arrow}${fmtNum(t.spot,2)}</td>
+        <td>${fmtInt(t.volume)}</td>
+        <td>${fmtTime(t.ts)}</td>
+        <td>${fmtNum(t.price,4)}</td>
+        <td>${fmtNum(t.delta,5)}</td>
+        <td>${fmtNum(t.gamma,6)}</td>
+        <td>${fmtNum(t.vega,4)}</td>
+        <td>${fmtNum(t.thetaDay,5)}</td>
+      </tr>`;
+    }).join('');
+    document.getElementById('lat-wrap').style.display = 'block';
+    document.querySelector('#lat-table tbody').innerHTML = [
+      ['Queue Wait', d.queue], ['Compute Only (store + BS + Greeks)', d.compute], ['End-to-End', d.e2e]
+    ].map(([name,l]) => `<tr><td>${name}</td><td>${fmtNum(l.p50,2)}</td><td>${fmtNum(l.p95,2)}</td><td>${fmtNum(l.p99,2)}</td></tr>`).join('');
+  }
+}
+
+async function pollLiveFeed() {
+  try {
+    const r = await fetch('/api/market/state');
+    const d = await r.json();
+    if (r.ok && (d.running || d.processed > 0)) renderMarketState(d);
+    if (!d.running && livePolling) { clearInterval(livePolling); livePolling = null; }
+  } catch (e) { console.error(e); }
+}
+
+async function startLiveFeed() {
+  showErr('mkt-err', '');
+  try {
+    const q = new URLSearchParams({
+      rate: document.getElementById('live-rate').value,
+      ring: document.getElementById('live-ring').value,
+      policy: document.getElementById('live-policy').value,
+      type: document.getElementById('live-type').value
+    });
+    const r = await fetch('/api/market/start?' + q);
+    const d = await r.json();
+    if (!r.ok) { showErr('mkt-err', d.error || 'Failed to start feed'); return; }
+    renderMarketState(d);
+    if (livePolling) clearInterval(livePolling);
+    livePolling = setInterval(pollLiveFeed, 600);
+    loadStatus();
+  } catch (e) { showErr('mkt-err', e.message); }
+}
+
+async function stopLiveFeed() {
+  showErr('mkt-err', '');
+  try {
+    if (livePolling) { clearInterval(livePolling); livePolling = null; }
+    const r = await fetch('/api/market/stop');
+    const d = await r.json();
+    if (r.ok) renderMarketState(d);
+    loadStatus();
+  } catch (e) { showErr('mkt-err', e.message); }
+}
+
+async function runPipelineBurst() {
+  showErr('mkt-err', '');
+  setLoading('btn-burst', true, 'Run Burst Stress Test');
+  try {
+    const q = new URLSearchParams({
+      ticks: document.getElementById('burst-ticks').value,
+      ring: document.getElementById('live-ring').value,
+      policy: document.getElementById('live-policy').value,
+      wait: 'YIELDING',
+      type: document.getElementById('live-type').value
+    });
+    const r = await fetch('/api/pipeline?' + q);
+    const d = await r.json();
+    if (!r.ok) { showErr('mkt-err', d.error || 'Burst failed'); return; }
+
+    document.getElementById('m-in').textContent = fmtInt(d.published + d.dropped);
+    document.getElementById('m-rate').textContent = `${fmtInt(d.throughput)}/s (${fmtNum(d.elapsedMs,1)} ms)`;
+    document.getElementById('m-proc').textContent = fmtInt(d.processed);
+    document.getElementById('m-oh').textContent = `off-heap: ${fmtInt(d.offHeapStored)}`;
+    document.getElementById('m-drop').textContent = fmtInt(d.dropped);
+    document.getElementById('m-drop').style.color = d.dropped > 0 ? 'var(--amber)' : 'var(--green)';
+    document.getElementById('m-pol').textContent = `${d.policy} · GC=${d.gcPauses}`;
+    document.getElementById('m-comp').textContent = `${fmtNum(d.compute.p50,2)} / ${fmtNum(d.compute.p99,2)} µs`;
+    document.getElementById('m-comp-sub').textContent = `p95=${fmtNum(d.compute.p95,2)} µs`;
+    document.getElementById('m-e2e').textContent = `${fmtNum(d.e2e.p50,1)} / ${fmtNum(d.e2e.p95,1)} / ${fmtNum(d.e2e.p99,1)}`;
+    document.getElementById('m-q-sub').textContent = `queue p50=${fmtNum(d.queue.p50,1)} µs`;
+
+    document.querySelector('#mkt-table tbody').innerHTML = d.snapshots.map(s =>
+      `<tr><td><b>${s.symbol}</b></td><td>${fmtNum(s.spot,2)}</td><td>—</td><td>burst</td><td>${fmtNum(s.price,4)}</td><td>${fmtNum(s.delta,5)}</td><td>${fmtNum(s.gamma,6)}</td><td>${fmtNum(s.vega,4)}</td><td>${fmtNum(s.thetaDay,5)}</td></tr>`
+    ).join('');
+    document.getElementById('lat-wrap').style.display = 'block';
+    document.querySelector('#lat-table tbody').innerHTML = [
+      ['Queue Wait', d.queue], ['Compute Only (store + BS + Greeks)', d.compute], ['End-to-End', d.e2e]
+    ].map(([name,l]) => `<tr><td>${name}</td><td>${fmtNum(l.p50,2)}</td><td>${fmtNum(l.p95,2)}</td><td>${fmtNum(l.p99,2)}</td></tr>`).join('');
+    loadStatus();
+  } catch (e) { showErr('mkt-err', e.message); }
+  finally { setLoading('btn-burst', false, 'Run Burst Stress Test'); }
+}
+
+async function allocOffHeap() {
+  showErr('mem-err', '');
+  try {
+    const mb = document.getElementById('alloc-mb').value;
+    const r = await fetch(`/api/memory?action=alloc&mb=${mb}`);
+    const d = await r.json();
+    if (!r.ok) { showErr('mem-err', d.error || 'Allocation failed'); return; }
+    loadStatus();
+  } catch (e) { showErr('mem-err', e.message); }
+}
+
+async function releaseOffHeap() {
+  showErr('mem-err', '');
+  try {
+    const r = await fetch('/api/memory?action=release');
+    if (!r.ok) { const d = await r.json(); showErr('mem-err', d.error || 'Release failed'); return; }
+    loadStatus();
+  } catch (e) { showErr('mem-err', e.message); }
+}
+
+// Initial load
+loadStatus();
+runPrice();
+setInterval(() => { if (autoRefresh) loadStatus(); }, 2000);
+</script>
+</body>
+</html>

@@ -244,6 +244,153 @@ public final class PricingEngineService implements AutoCloseable {
         return new BatchPricingSummary(mode, type, batchSize, elapsedNanos, throughput, out[0], maxDiff);
     }
 
+    public record BackendBatchResult(
+            String mode,
+            OptionType type,
+            int batchSize,
+            long elapsedNanos,
+            double throughputOptionsPerSec,
+            double speedupVsScalar,
+            float sampleFirstPrice,
+            float maxAbsDiffVsScalar
+    ) {
+        public double elapsedMillis() {
+            return elapsedNanos / 1_000_000.0;
+        }
+    }
+
+    /**
+     * Benchmarks all 4 backends (Java Scalar, Java SIMD Array, Java SIMD Off-Heap, Native C FFM)
+     * on the exact same randomly generated option inputs, with optional warmup iterations for steady-state timing.
+     */
+    public List<BackendBatchResult> compareAllBackends(int batchSize, OptionType type, long seed, boolean warmup) {
+        if (batchSize <= 0) {
+            throw new IllegalArgumentException("batchSize must be > 0, got: " + batchSize);
+        }
+        if (type == null) {
+            throw new IllegalArgumentException("type must not be null");
+        }
+        SplittableRandom rng = new SplittableRandom(seed);
+        float[] s = new float[batchSize];
+        float[] k = new float[batchSize];
+        float[] r = new float[batchSize];
+        float[] v = new float[batchSize];
+        float[] t = new float[batchSize];
+        float[] ref = new float[batchSize];
+        float[] out = new float[batchSize];
+        for (int i = 0; i < batchSize; i++) {
+            s[i] = (float) rng.nextDouble(70.0, 130.0);
+            k[i] = (float) rng.nextDouble(70.0, 130.0);
+            r[i] = (float) rng.nextDouble(0.0, 0.10);
+            v[i] = (float) rng.nextDouble(0.05, 0.60);
+            t[i] = (float) rng.nextDouble(0.10, 2.5);
+        }
+
+        BlackScholesPricer.priceBatchScalar(s, k, r, v, t, type, ref);
+        List<BackendBatchResult> results = new java.util.ArrayList<>(4);
+
+        long segBytes = 6L * ((long) batchSize * Float.BYTES + 64L);
+        try (OffHeapMemoryManager mgr = new OffHeapMemoryManager(
+                segBytes > MemoryConfig.LARGE_ALLOCATION_THRESHOLD_BYTES
+                        ? MemoryConfig.optInLarge(segBytes, false)
+                        : MemoryConfig.defaultConfined(Math.max(segBytes, 4096L)))) {
+            MemorySegment ss = copyToSlice(mgr, s);
+            MemorySegment sk = copyToSlice(mgr, k);
+            MemorySegment sr = copyToSlice(mgr, r);
+            MemorySegment sv = copyToSlice(mgr, v);
+            MemorySegment st = copyToSlice(mgr, t);
+            MemorySegment so = mgr.allocateFloatArraySlice(batchSize);
+
+            int runs = warmup ? 3 : 1;
+            int warm = warmup ? 2 : 0;
+
+            // 1. Java Scalar
+            for (int w = 0; w < warm; w++) {
+                BlackScholesPricer.priceBatchScalar(s, k, r, v, t, type, out);
+            }
+            long scalarNs = Long.MAX_VALUE;
+            for (int i = 0; i < runs; i++) {
+                long t0 = System.nanoTime();
+                BlackScholesPricer.priceBatchScalar(s, k, r, v, t, type, out);
+                scalarNs = Math.min(scalarNs, System.nanoTime() - t0);
+            }
+            results.add(buildBackendResult("SCALAR", type, batchSize, scalarNs, scalarNs, out[0], maxDiff(out, ref)));
+
+            // 2. Java SIMD Array
+            for (int w = 0; w < warm; w++) {
+                VectorizedPricingEngine.priceBatch(s, k, r, v, t, type, out);
+            }
+            long simdArrNs = Long.MAX_VALUE;
+            for (int i = 0; i < runs; i++) {
+                long t0 = System.nanoTime();
+                VectorizedPricingEngine.priceBatch(s, k, r, v, t, type, out);
+                simdArrNs = Math.min(simdArrNs, System.nanoTime() - t0);
+            }
+            results.add(buildBackendResult("SIMD_ARRAY", type, batchSize, simdArrNs, scalarNs, out[0], maxDiff(out, ref)));
+
+            // 3. Java SIMD Off-Heap (MemorySegment)
+            for (int w = 0; w < warm; w++) {
+                VectorizedPricingEngine.priceBatchOffHeap(ss, sk, sr, sv, st, type, so, batchSize);
+            }
+            long simdSegNs = Long.MAX_VALUE;
+            for (int i = 0; i < runs; i++) {
+                long t0 = System.nanoTime();
+                VectorizedPricingEngine.priceBatchOffHeap(ss, sk, sr, sv, st, type, so, batchSize);
+                simdSegNs = Math.min(simdSegNs, System.nanoTime() - t0);
+            }
+            MemorySegment.copy(so, ValueLayout.JAVA_FLOAT, 0, out, 0, batchSize);
+            results.add(buildBackendResult("SIMD_OFFHEAP", type, batchSize, simdSegNs, scalarNs, out[0], maxDiff(out, ref)));
+
+            // 4. Native C FFM
+            if (NativeMathOps.isAvailable()) {
+                for (int w = 0; w < warm; w++) {
+                    if (type == OptionType.CALL) {
+                        NativeMathOps.bsCallBatch(ss, sk, sr, sv, st, so, batchSize);
+                    } else {
+                        NativeMathOps.bsPutBatch(ss, sk, sr, sv, st, so, batchSize);
+                    }
+                }
+                long natNs = Long.MAX_VALUE;
+                for (int i = 0; i < runs; i++) {
+                    long t0 = System.nanoTime();
+                    if (type == OptionType.CALL) {
+                        NativeMathOps.bsCallBatch(ss, sk, sr, sv, st, so, batchSize);
+                    } else {
+                        NativeMathOps.bsPutBatch(ss, sk, sr, sv, st, so, batchSize);
+                    }
+                    natNs = Math.min(natNs, System.nanoTime() - t0);
+                }
+                MemorySegment.copy(so, ValueLayout.JAVA_FLOAT, 0, out, 0, batchSize);
+                results.add(buildBackendResult("NATIVE_C", type, batchSize, natNs, scalarNs, out[0], maxDiff(out, ref)));
+            }
+        }
+        return results;
+    }
+
+    private static BackendBatchResult buildBackendResult(
+            String mode, OptionType type, int batchSize, long elapsedNs, long scalarNs, float first, float maxDiff) {
+        long safeNs = Math.max(1L, elapsedNs);
+        double tp = (batchSize * 1_000_000_000.0) / safeNs;
+        double speedup = (double) scalarNs / safeNs;
+        return new BackendBatchResult(mode, type, batchSize, safeNs, tp, speedup, first, maxDiff);
+    }
+
+    private static float maxDiff(float[] out, float[] ref) {
+        float max = 0.0f;
+        for (int i = 0; i < out.length; i++) {
+            float d = Math.abs(out[i] - ref[i]);
+            if (d > max) max = d;
+        }
+        return max;
+    }
+
+    public synchronized void releaseOffHeap() {
+        if (managedMemory != null) {
+            managedMemory.close();
+            managedMemory = null;
+        }
+    }
+
     public MarketDataPipeline.PipelineReport runPipeline(
             int ticks,
             int ringSize,

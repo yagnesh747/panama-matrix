@@ -19,6 +19,7 @@ import com.panamamatrix.pricing.BlackScholesPricer;
 import com.panamamatrix.pricing.GreeksCalculator;
 import com.panamamatrix.pricing.PricingEngineService;
 import com.panamamatrix.pricing.VectorizedPricingEngine;
+import com.panamamatrix.web.DashboardServer;
 import org.openjdk.jmh.runner.Runner;
 import org.openjdk.jmh.runner.RunnerException;
 import org.openjdk.jmh.runner.options.Options;
@@ -101,6 +102,7 @@ public final class Main {
             case "bench" -> runBench(flags);
             case "report" -> runReport(engine, flags);
             case "info" -> runInfo();
+            case "serve", "web", "dashboard" -> runServe(engine, flags);
             case "shell" -> runShell(engine);
             case "help", "--help", "-h" -> printHelp();
             default -> {
@@ -418,6 +420,26 @@ public final class Main {
         System.out.println("Buffer managed by engine lifecycle (released cleanly on stop/exit).");
     }
 
+    private static void runServe(PricingEngineService engine, Map<String, String> flags) throws IOException {
+        int port = getInt(flags, "port", 8080);
+        try (DashboardServer server = new DashboardServer(engine, port)) {
+            server.start();
+            System.out.println("=== PanamaMatrix Localhost Dashboard ===");
+            System.out.println("Listening on : " + server.url());
+            System.out.println("Active GC    : " + engine.gcSnapshot().collectorFamily());
+            System.out.println("Native C Lib : " + NativeMathOps.statusSummary());
+            System.out.println("Press Ctrl+C to stop.");
+            java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            Runtime.getRuntime().addShutdownHook(new Thread(latch::countDown, "panama-web-shutdown"));
+            try {
+                latch.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        System.out.println("Dashboard server stopped cleanly.");
+    }
+
     private static void runShell(PricingEngineService engine) throws IOException {
         System.out.println("PanamaMatrix Interactive Shell (type 'help' for commands, 'exit' to quit).");
         BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
@@ -520,6 +542,7 @@ public final class Main {
                   bench [--include .*] [--forks 1] [--warmup 2] [--measurement 4] [--out file.csv]
                   report [--batch 65536] [--out path.md]
                   info
+                  serve [--port 8080]
                   shell
                   help
                 """);

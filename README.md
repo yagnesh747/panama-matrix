@@ -43,6 +43,7 @@ Then open **http://localhost:8080**.
 - [ARCHITECTURE.md](ARCHITECTURE.md) — System diagrams, memory confinement model, 32-byte off-heap record layout.
 - [SETUP_GUIDE.md](SETUP_GUIDE.md) — Build instructions, native C scripts, Generational ZGC launcher scripts, CLI commands.
 - [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md) — Final 2-fork JMH scores, latency breakdown, accuracy table.
+- [AUTOMATION_SETUP.md](AUTOMATION_SETUP.md) — Cross-platform GitHub Actions CI & daily **9:00 AM IST** cloud automation setup (including optional `GEMINI_API_KEY` autonomous dev).
 - [WEEK1_REPORT.md](WEEK1_REPORT.md) | [WEEK2_REPORT.md](WEEK2_REPORT.md) | [WEEK3_REPORT.md](WEEK3_REPORT.md) | [WEEK4_REPORT.md](WEEK4_REPORT.md)
 
 ## Quick Start

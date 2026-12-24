@@ -2,13 +2,18 @@ package com.panamamatrix;
 
 import com.panamamatrix.benchmark.PanamaMatrixBenchmarks;
 import com.panamamatrix.benchmark.VectorOps;
+import com.panamamatrix.marketdata.BackpressurePolicy;
+import com.panamamatrix.marketdata.MarketDataPipeline;
 import com.panamamatrix.memory.MemoryConfig;
 import com.panamamatrix.memory.OffHeapMemoryManager;
+import com.panamamatrix.model.GreeksResult;
 import com.panamamatrix.model.OptionParams;
 import com.panamamatrix.model.OptionType;
 import com.panamamatrix.model.PricingResult;
+import com.panamamatrix.model.SymbolRegistry;
 import com.panamamatrix.nativeinterop.NativeMathOps;
 import com.panamamatrix.pricing.BlackScholesPricer;
+import com.panamamatrix.pricing.GreeksCalculator;
 import com.panamamatrix.pricing.VectorizedPricingEngine;
 import com.panamamatrix.simulation.MonteCarloEngine;
 import org.openjdk.jmh.runner.Runner;
@@ -17,11 +22,14 @@ import org.openjdk.jmh.runner.options.Options;
 import org.openjdk.jmh.runner.options.OptionsBuilder;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
 /**
- * PanamaMatrix CLI entry point (Week 2: pricing, SIMD/native info, memory diagnostics, JMH benchmarks).
+ * PanamaMatrix CLI entry point covering Weeks 1-3:
+ * pricing, Greeks, off-heap memory diagnostics, hardware/native status,
+ * Disruptor market data pipeline, and JMH benchmarks.
  */
 public final class Main {
 
@@ -34,6 +42,8 @@ public final class Main {
 
         switch (command) {
             case "price" -> runPrice(flags);
+            case "greeks" -> runGreeks(flags);
+            case "pipeline" -> runPipeline(flags);
             case "bench" -> runBench(flags);
             case "info" -> runInfo();
             case "memory-info" -> runMemoryInfo(flags);
@@ -47,14 +57,7 @@ public final class Main {
     }
 
     private static void runPrice(Map<String, String> flags) {
-        OptionParams params = new OptionParams(
-                getDouble(flags, "spot", 100.0),
-                getDouble(flags, "strike", 100.0),
-                getDouble(flags, "rate", 0.05),
-                getDouble(flags, "vol", 0.20),
-                getDouble(flags, "expiry", 1.0),
-                OptionType.parse(flags.getOrDefault("type", "CALL"))
-        );
+        OptionParams params = parseOptionParams(flags);
         int paths = getInt(flags, "paths", 1_000_000);
         long seed = getLong(flags, "seed", 42L);
         boolean antithetic = Boolean.parseBoolean(flags.getOrDefault("antithetic", "true"));
@@ -65,6 +68,78 @@ public final class Main {
 
         printResult(BlackScholesPricer.priceWithStats(params));
         printResult(MonteCarloEngine.priceScalar(params, paths, seed, antithetic));
+    }
+
+    private static void runGreeks(Map<String, String> flags) {
+        OptionParams params = parseOptionParams(flags);
+        GreeksResult analytic = GreeksCalculator.calculate(params);
+        GreeksResult fd = GreeksCalculator.calculateFiniteDifference(params);
+
+        System.out.println("=== PanamaMatrix Greeks ===");
+        System.out.printf("Option: %s | S=%.4f K=%.4f r=%.4f sigma=%.4f T=%.4f%n",
+                params.type(), params.spot(), params.strike(), params.rate(), params.volatility(), params.timeToExpiry());
+        System.out.printf("Price (BS)          : %.6f%n", BlackScholesPricer.price(params));
+        System.out.println("Metric                Analytical       FiniteDiff       Diff");
+        System.out.printf("Delta (dV/dS)       : %12.6f   %12.6f   %12.3e%n",
+                analytic.delta(), fd.delta(), Math.abs(analytic.delta() - fd.delta()));
+        System.out.printf("Gamma (d2V/dS2)     : %12.6f   %12.6f   %12.3e%n",
+                analytic.gamma(), fd.gamma(), Math.abs(analytic.gamma() - fd.gamma()));
+        System.out.printf("Vega (per 1.00 vol) : %12.6f   %12.6f   %12.3e%n",
+                analytic.vega(), fd.vega(), Math.abs(analytic.vega() - fd.vega()));
+        System.out.printf("Vega (per 1%% vol)   : %12.6f   %12.6f%n",
+                analytic.vegaPerPercent(), fd.vegaPerPercent());
+        System.out.printf("Theta (per year)    : %12.6f   %12.6f   %12.3e%n",
+                analytic.thetaPerYear(), fd.thetaPerYear(), Math.abs(analytic.thetaPerYear() - fd.thetaPerYear()));
+        System.out.printf("Theta (per day/365) : %12.6f   %12.6f   %12.3e%n",
+                analytic.thetaPerDay(), fd.thetaPerDay(), Math.abs(analytic.thetaPerDay() - fd.thetaPerDay()));
+    }
+
+    private static void runPipeline(Map<String, String> flags) {
+        int ticks = getInt(flags, "ticks", 200_000);
+        int ringSize = getInt(flags, "ring", 16_384);
+        int storeCap = getInt(flags, "store-cap", 262_144);
+        long seed = getLong(flags, "seed", 42L);
+        OptionType type = OptionType.parse(flags.getOrDefault("type", "CALL"));
+        BackpressurePolicy policy = BackpressurePolicy.valueOf(
+                flags.getOrDefault("policy", "BLOCK").toUpperCase(Locale.ROOT));
+        String waitName = flags.getOrDefault("wait", "YIELDING");
+
+        List<String> tickers = List.of("AAPL", "MSFT", "GOOG", "NVDA", "META", "AMZN");
+        double[] initSpots = {185.0, 410.0, 175.0, 130.0, 520.0, 180.0};
+        SymbolRegistry registry = new SymbolRegistry(tickers);
+        var specs = MarketDataPipeline.defaultSpecs(initSpots, type);
+
+        System.out.println("=== PanamaMatrix End-to-End Market Data Pipeline ===");
+        System.out.printf("Ticks=%,d | Ring=%d | StoreCap=%d | Policy=%s | Wait=%s | OptionType=%s%n",
+                ticks, ringSize, storeCap, policy, waitName, type);
+
+        try (MarketDataPipeline pipeline = new MarketDataPipeline(
+                registry,
+                specs,
+                ringSize,
+                storeCap,
+                Math.min(ticks, 500_000),
+                policy,
+                MarketDataPipeline.parseWaitStrategy(waitName)
+        )) {
+            MarketDataPipeline.PipelineReport r = pipeline.runMockSimulation(ticks, seed, initSpots);
+            var lat = r.latencySummary();
+            System.out.printf("%nPublished       : %,d%n", r.publishedTicks());
+            System.out.printf("Dropped         : %,d%n", r.droppedTicks());
+            System.out.printf("Processed       : %,d%n", r.processedTicks());
+            System.out.printf("Off-Heap Stored : %,d%n", r.offHeapTicksStored());
+            System.out.printf("Elapsed         : %.3f ms%n", r.elapsedMillis());
+            System.out.printf("Throughput      : %,.0f ticks/s%n", r.throughputTicksPerSec());
+            System.out.printf("Latency (us)    : min=%.2f | mean=%.2f | p50=%.2f | p99=%.2f | p99.9=%.2f | max=%.2f%n",
+                    lat.minMicros(), lat.meanMicros(), lat.p50Micros(), lat.p99Micros(), lat.p999Micros(), lat.maxMicros());
+
+            System.out.println("\nFinal Instrument Snapshots:");
+            System.out.println("Symbol   Spot        Price      Delta      Gamma      Vega       Theta/day");
+            for (var s : r.snapshots()) {
+                System.out.printf("%-7s  %9.4f  %9.4f  %9.5f  %9.6f  %9.4f  %9.5f%n",
+                        s.symbol(), s.lastSpot(), s.optionPrice(), s.delta(), s.gamma(), s.vega(), s.thetaPerDay());
+            }
+        }
     }
 
     private static void runBench(Map<String, String> flags) throws RunnerException {
@@ -107,6 +182,7 @@ public final class Main {
         System.out.println("SIMD-256 Supported  : " + VectorizedPricingEngine.isSimd256Supported()
                 + " (" + VectorizedPricingEngine.laneCount() + " float lanes)");
         System.out.println("Native C Library    : " + NativeMathOps.statusSummary());
+        // Quick smoke reference to VectorOps class
         float[] tmp = new float[1];
         VectorOps.vecAddScalar(new float[]{1.0f}, new float[]{2.0f}, tmp);
     }
@@ -139,6 +215,17 @@ public final class Main {
         System.out.println("Arena closed cleanly.");
     }
 
+    private static OptionParams parseOptionParams(Map<String, String> flags) {
+        return new OptionParams(
+                getDouble(flags, "spot", 100.0),
+                getDouble(flags, "strike", 100.0),
+                getDouble(flags, "rate", 0.05),
+                getDouble(flags, "vol", 0.20),
+                getDouble(flags, "expiry", 1.0),
+                OptionType.parse(flags.getOrDefault("type", "CALL"))
+        );
+    }
+
     private static void printResult(PricingResult r) {
         System.out.printf("%n[%s]%n", r.method());
         System.out.printf("  Price          : %.6f%n", r.price());
@@ -157,6 +244,11 @@ public final class Main {
                 Usage:
                   price [--spot 100] [--strike 100] [--rate 0.05] [--vol 0.2] [--expiry 1.0]
                         [--type CALL|PUT] [--paths 1000000] [--seed 42] [--antithetic true|false]
+                  greeks [--spot 100] [--strike 100] [--rate 0.05] [--vol 0.2] [--expiry 1.0]
+                         [--type CALL|PUT]
+                  pipeline [--ticks 200000] [--ring 16384] [--store-cap 262144]
+                           [--policy BLOCK|DROP_NEW|RETRY_THEN_DROP] [--wait BLOCKING|YIELDING|BUSY_SPIN]
+                           [--type CALL|PUT] [--seed 42]
                   bench [--include .*] [--forks 1] [--warmup 2] [--measurement 4] [--out file.csv]
                   memory-info [--mb 16] [--shared false] [--allow-large false]
                   info

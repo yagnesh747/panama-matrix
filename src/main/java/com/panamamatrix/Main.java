@@ -1,33 +1,41 @@
 package com.panamamatrix;
 
+import com.panamamatrix.benchmark.PanamaMatrixBenchmarks;
+import com.panamamatrix.benchmark.VectorOps;
 import com.panamamatrix.memory.MemoryConfig;
 import com.panamamatrix.memory.OffHeapMemoryManager;
 import com.panamamatrix.model.OptionParams;
 import com.panamamatrix.model.OptionType;
 import com.panamamatrix.model.PricingResult;
+import com.panamamatrix.nativeinterop.NativeMathOps;
 import com.panamamatrix.pricing.BlackScholesPricer;
+import com.panamamatrix.pricing.VectorizedPricingEngine;
 import com.panamamatrix.simulation.MonteCarloEngine;
+import org.openjdk.jmh.runner.Runner;
+import org.openjdk.jmh.runner.RunnerException;
+import org.openjdk.jmh.runner.options.Options;
+import org.openjdk.jmh.runner.options.OptionsBuilder;
 
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /**
- * PanamaMatrix CLI entry point.
- *
- * <p>Week 1 commands: {@code price}, {@code memory-info}, {@code help}.
- * Extended in Week 2 (SIMD, native C, benchmarks) and Week 3 (Greeks, market-data pipeline).
+ * PanamaMatrix CLI entry point (Week 2: pricing, SIMD/native info, memory diagnostics, JMH benchmarks).
  */
 public final class Main {
 
     private Main() {
     }
 
-    public static void main(String[] args) {
-        String command = args.length == 0 ? "price" : args[0].toLowerCase(java.util.Locale.ROOT);
+    public static void main(String[] args) throws RunnerException {
+        String command = args.length == 0 ? "price" : args[0].toLowerCase(Locale.ROOT);
         Map<String, String> flags = parseFlags(args, args.length == 0 ? 0 : 1);
 
         switch (command) {
             case "price" -> runPrice(flags);
+            case "bench" -> runBench(flags);
+            case "info" -> runInfo();
             case "memory-info" -> runMemoryInfo(flags);
             case "help", "--help", "-h" -> printHelp();
             default -> {
@@ -39,27 +47,68 @@ public final class Main {
     }
 
     private static void runPrice(Map<String, String> flags) {
-        double spot = getDouble(flags, "spot", 100.0);
-        double strike = getDouble(flags, "strike", 100.0);
-        double rate = getDouble(flags, "rate", 0.05);
-        double vol = getDouble(flags, "vol", 0.20);
-        double expiry = getDouble(flags, "expiry", 1.0);
-        OptionType type = OptionType.parse(flags.getOrDefault("type", "CALL"));
+        OptionParams params = new OptionParams(
+                getDouble(flags, "spot", 100.0),
+                getDouble(flags, "strike", 100.0),
+                getDouble(flags, "rate", 0.05),
+                getDouble(flags, "vol", 0.20),
+                getDouble(flags, "expiry", 1.0),
+                OptionType.parse(flags.getOrDefault("type", "CALL"))
+        );
         int paths = getInt(flags, "paths", 1_000_000);
         long seed = getLong(flags, "seed", 42L);
         boolean antithetic = Boolean.parseBoolean(flags.getOrDefault("antithetic", "true"));
 
-        OptionParams params = new OptionParams(spot, strike, rate, vol, expiry, type);
-
         System.out.println("=== PanamaMatrix Pricing Engine ===");
         System.out.printf("Option: %s | S=%.4f K=%.4f r=%.4f sigma=%.4f T=%.4f%n",
-                type, spot, strike, rate, vol, expiry);
+                params.type(), params.spot(), params.strike(), params.rate(), params.volatility(), params.timeToExpiry());
 
-        PricingResult bs = BlackScholesPricer.priceWithStats(params);
-        PricingResult mc = MonteCarloEngine.priceScalar(params, paths, seed, antithetic);
+        printResult(BlackScholesPricer.priceWithStats(params));
+        printResult(MonteCarloEngine.priceScalar(params, paths, seed, antithetic));
+    }
 
-        printResult(bs);
-        printResult(mc);
+    private static void runBench(Map<String, String> flags) throws RunnerException {
+        String include = flags.getOrDefault("include", ".*");
+        int forks = getInt(flags, "forks", 1);
+        int warmup = getInt(flags, "warmup", 2);
+        int meas = getInt(flags, "measurement", 4);
+        String resultFile = flags.getOrDefault("out", "");
+
+        if (!NativeMathOps.isAvailable() && include.equals(".*")) {
+            System.err.println("WARNING: Native C library not loaded (" + NativeMathOps.statusSummary()
+                    + "). Excluding NativeC benchmarks.");
+            include = "^(?!.*NativeC).*$";
+        }
+
+        OptionsBuilder builder = (OptionsBuilder) new OptionsBuilder()
+                .include(PanamaMatrixBenchmarks.class.getSimpleName() + "\\." + include)
+                .forks(forks)
+                .warmupIterations(warmup)
+                .measurementIterations(meas)
+                .jvmArgsAppend("--add-modules", "jdk.incubator.vector", "--enable-native-access=ALL-UNNAMED");
+
+        if (!resultFile.isBlank()) {
+            builder.result(resultFile);
+        }
+        Options opt = builder.build();
+        new Runner(opt).run();
+    }
+
+    private static void runInfo() {
+        System.out.println("=== PanamaMatrix Environment Info ===");
+        System.out.println("Java Version        : " + System.getProperty("java.version") + " (" + System.getProperty("java.vendor") + ")");
+        System.out.println("OS                  : " + System.getProperty("os.name") + " " + System.getProperty("os.arch"));
+        System.out.println("Available Cores     : " + Runtime.getRuntime().availableProcessors());
+        System.out.printf("Total Physical RAM  : %.1f MiB%n",
+                OffHeapMemoryManager.queryTotalPhysicalRamBytes() / (double) MemoryConfig.ONE_MIB);
+        System.out.printf("Free Physical RAM   : %.1f MiB%n",
+                OffHeapMemoryManager.queryAvailablePhysicalRamBytes() / (double) MemoryConfig.ONE_MIB);
+        System.out.println("Vector API BitSize  : " + VectorizedPricingEngine.preferredVectorBitSize() + " bits");
+        System.out.println("SIMD-256 Supported  : " + VectorizedPricingEngine.isSimd256Supported()
+                + " (" + VectorizedPricingEngine.laneCount() + " float lanes)");
+        System.out.println("Native C Library    : " + NativeMathOps.statusSummary());
+        float[] tmp = new float[1];
+        VectorOps.vecAddScalar(new float[]{1.0f}, new float[]{2.0f}, tmp);
     }
 
     private static void runMemoryInfo(Map<String, String> flags) {
@@ -68,12 +117,11 @@ public final class Main {
         boolean optInLarge = Boolean.parseBoolean(flags.getOrDefault("allow-large", "false"));
         long bytes = mb * MemoryConfig.ONE_MIB;
 
-        long totalRam = OffHeapMemoryManager.queryTotalPhysicalRamBytes();
-        long freeRam = OffHeapMemoryManager.queryAvailablePhysicalRamBytes();
-
         System.out.println("=== PanamaMatrix Off-Heap Memory Diagnostics ===");
-        System.out.printf("Total Physical RAM : %.1f MiB%n", totalRam / (double) MemoryConfig.ONE_MIB);
-        System.out.printf("Free Physical RAM  : %.1f MiB%n", freeRam / (double) MemoryConfig.ONE_MIB);
+        System.out.printf("Total Physical RAM : %.1f MiB%n",
+                OffHeapMemoryManager.queryTotalPhysicalRamBytes() / (double) MemoryConfig.ONE_MIB);
+        System.out.printf("Free Physical RAM  : %.1f MiB%n",
+                OffHeapMemoryManager.queryAvailablePhysicalRamBytes() / (double) MemoryConfig.ONE_MIB);
         System.out.printf("Requested Buffer   : %d MiB (shared=%s, allowLarge=%s)%n", mb, shared, optInLarge);
 
         MemoryConfig cfg = optInLarge
@@ -109,7 +157,9 @@ public final class Main {
                 Usage:
                   price [--spot 100] [--strike 100] [--rate 0.05] [--vol 0.2] [--expiry 1.0]
                         [--type CALL|PUT] [--paths 1000000] [--seed 42] [--antithetic true|false]
+                  bench [--include .*] [--forks 1] [--warmup 2] [--measurement 4] [--out file.csv]
                   memory-info [--mb 16] [--shared false] [--allow-large false]
+                  info
                   help
                 """);
     }
@@ -119,7 +169,7 @@ public final class Main {
         for (int i = startIdx; i < args.length; i++) {
             String arg = args[i];
             if (arg.startsWith("--")) {
-                String key = arg.substring(2).toLowerCase(java.util.Locale.ROOT);
+                String key = arg.substring(2).toLowerCase(Locale.ROOT);
                 int eq = key.indexOf('=');
                 if (eq >= 0) {
                     map.put(key.substring(0, eq), key.substring(eq + 1));

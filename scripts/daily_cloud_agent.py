@@ -127,7 +127,7 @@ def call_gemini(api_key: str, model: str, prompt: str) -> dict:
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", errors="replace")[:300]
             last_err = f"HTTP {e.code} on {m}: {body}"
-            if e.code == 404:
+            if e.code in (404, 429, 500, 503):
                 continue
             raise RuntimeError(last_err) from e
     raise RuntimeError(last_err or "All Gemini models failed")

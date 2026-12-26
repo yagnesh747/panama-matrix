@@ -82,6 +82,8 @@ def discover_models(api_key: str, preferred: str) -> list[str]:
             methods = m.get("supportedGenerationMethods") or []
             name = (m.get("name") or "").removeprefix("models/")
             if "generateContent" in methods and "gemini" in name:
+                if any(bad in name for bad in ("-tts", "image", "robotics", "computer-use", "embedding")):
+                    continue
                 available.append(name)
     except Exception as e:
         print(f"Model discovery warning: {e}", file=sys.stderr)

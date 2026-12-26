@@ -1,0 +1,133 @@
+name: Daily Improvement (9:00 AM IST)
+
+on:
+  schedule:
+    # 03:30 UTC == 09:00 AM Asia/Kolkata (IST, UTC+05:30)
+    - cron: '30 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-improvement
+  cancel-in-progress: false
+
+jobs:
+  improve:
+    name: Daily AI Improvement & Verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ github.token }}
+
+      - name: Set up Eclipse Temurin JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Set up Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build native C library (Linux)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential
+          bash native/build.sh
+          ls -lh native/build/libpanama_matrix.so
+
+      - name: Run baseline Java & native tests
+        run: |
+          set -o pipefail
+          mkdir -p target
+          mvn -B test | tee target/baseline-tests.log
+
+      - name: Run Gemini AI improvement agent
+        id: ai_agent
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+        run: |
+          set -o pipefail
+          mkdir -p target
+          if [ -z "${GEMINI_API_KEY}" ]; then
+            echo "status=skipped_no_secret" >> "$GITHUB_OUTPUT"
+            echo "reason=GEMINI_API_KEY secret is not configured." >> "$GITHUB_OUTPUT"
+            echo "GEMINI_API_KEY secret missing; skipping improvement."
+            exit 0
+          fi
+
+          python3 scripts/daily_cloud_agent.py | tee target/ai-dev.log
+          if [ -f target/ai-commit-msg.txt ] && [ -n "$(git status --porcelain src/ README.md ARCHITECTURE.md SETUP_GUIDE.md BENCHMARK_RESULTS.md TECHNICAL_EXPLANATION.md)" ]; then
+            echo "status=changed" >> "$GITHUB_OUTPUT"
+            echo "reason=Meaningful improvement applied and all tests passed." >> "$GITHUB_OUTPUT"
+          else
+            echo "status=no_changes" >> "$GITHUB_OUTPUT"
+            echo "reason=No useful improvement found or tests failed (reverted)." >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Review Git diff & commit/push to main
+        id: git_push
+        if: steps.ai_agent.outputs.status == 'changed'
+        run: |
+          echo "=== Git Status ==="
+          git status --short
+          echo "=== Git Diff ==="
+          git diff --stat
+          git diff
+
+          git config user.name "panama-matrix-bot[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/ README.md ARCHITECTURE.md SETUP_GUIDE.md BENCHMARK_RESULTS.md TECHNICAL_EXPLANATION.md
+
+          if git diff --cached --quiet; then
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            echo "No staged changes; skipping empty commit."
+            exit 0
+          fi
+
+          COMMIT_MSG="$(cat target/ai-commit-msg.txt)"
+          git commit -m "${COMMIT_MSG}"
+          git pull --rebase origin main
+          git push origin main
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "message=${COMMIT_MSG}" >> "$GITHUB_OUTPUT"
+
+      - name: Write clear run summary
+        if: always()
+        run: |
+          TIME_IST="$(TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M:%S IST')"
+          {
+            echo "# PanamaMatrix Daily Improvement Summary"
+            echo ""
+            echo "- **Time**: ${TIME_IST} ($(date -u '+%Y-%m-%d %H:%M:%S UTC'))"
+            echo "- **Agent Status**: \`${{ steps.ai_agent.outputs.status || 'failed' }}\`"
+            echo "- **Reason**: ${{ steps.ai_agent.outputs.reason || 'See workflow logs' }}"
+            if [ "${{ steps.git_push.outputs.pushed }}" = "true" ]; then
+              echo "- **Committed & Pushed**: \`${{ steps.git_push.outputs.commit }}\`"
+              echo "- **Commit Message**: \`${{ steps.git_push.outputs.message }}\`"
+            else
+              echo "- **Committed & Pushed**: No (skipped)"
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-improvement-logs
+          path: |
+            target/baseline-tests.log
+            target/ai-dev.log
+          retention-days: 14

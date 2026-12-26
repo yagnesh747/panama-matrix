@@ -73,7 +73,7 @@ def collect_context() -> str:
 
 
 def call_gemini(api_key: str, model: str, prompt: str) -> dict:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    models_to_try = [model] + [m for m in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash") if m != model]
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
@@ -81,16 +81,27 @@ def call_gemini(api_key: str, model: str, prompt: str) -> dict:
             "temperature": 0.2,
         },
     }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=120) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    text = data["candidates"][0]["content"]["parts"][0]["text"]
-    return json.loads(text)
+    last_err = None
+    for m in models_to_try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={api_key}"
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            text = data["candidates"][0]["content"]["parts"][0]["text"]
+            return json.loads(text)
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", errors="replace")[:300]
+            last_err = f"HTTP {e.code} on {m}: {body}"
+            if e.code == 404:
+                continue
+            raise RuntimeError(last_err) from e
+    raise RuntimeError(last_err or "All Gemini models failed")
 
 
 def revert_all() -> None:
@@ -129,7 +140,7 @@ Keep edits focused (1 to 2 files max). Every edited file must be complete and co
 """
     try:
         result = call_gemini(api_key, model, prompt)
-    except (urllib.error.URLError, KeyError, json.JSONDecodeError) as e:
+    except Exception as e:
         print(f"LLM request failed: {e}", file=sys.stderr)
         return 0
 

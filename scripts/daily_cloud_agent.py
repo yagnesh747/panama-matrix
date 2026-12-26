@@ -72,8 +72,35 @@ def collect_context() -> str:
     )
 
 
+def discover_models(api_key: str, preferred: str) -> list[str]:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
+    available: list[str] = []
+    try:
+        with urllib.request.urlopen(url, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        for m in data.get("models", []):
+            methods = m.get("supportedGenerationMethods") or []
+            name = (m.get("name") or "").removeprefix("models/")
+            if "generateContent" in methods and "gemini" in name:
+                available.append(name)
+    except Exception as e:
+        print(f"Model discovery warning: {e}", file=sys.stderr)
+
+    ordered: list[str] = []
+    for candidate in [preferred, "gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]:
+        if candidate and (not available or candidate in available) and candidate not in ordered:
+            ordered.append(candidate)
+    for name in available:
+        if "flash" in name and name not in ordered:
+            ordered.append(name)
+    for name in available:
+        if name not in ordered:
+            ordered.append(name)
+    return ordered or [preferred]
+
+
 def call_gemini(api_key: str, model: str, prompt: str) -> dict:
-    models_to_try = [model] + [m for m in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash") if m != model]
+    models_to_try = discover_models(api_key, model)
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {

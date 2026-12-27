@@ -13,10 +13,9 @@ import java.util.SplittableRandom;
  * <pre>
  *   S_T = S_0 * exp((r - 0.5 * sigma^2) * T + sigma * sqrt(T) * Z),   Z ~ N(0, 1)
  * </pre>
- *
- * <p>All payoff sums and squared-payoff sums are accumulated in {@code double} precision to prevent
- * cancellation/drift across millions of paths. Uses Box-Muller transform for standard normal draws
- * and supports deterministic seeding for reproducible tests.
+ * 
+ * <p>Uses online Welford-style variance and mean accumulation to prevent catastrophic cancellation
+ * across millions of paths, providing robust standard error estimation.
  */
 public final class MonteCarloEngine {
 
@@ -66,14 +65,12 @@ public final class MonteCarloEngine {
 
         SplittableRandom rng = new SplittableRandom(seed);
 
-        // Accumulate discounted payoffs in double precision.
-        double sumPayoff = 0.0;
-        double sumPayoffSq = 0.0;
+        double mean = 0.0;
+        double m2 = 0.0;
+        long count = 0L;
 
         if (antithetic) {
-            // Pair Z and -Z for variance reduction; each pair contributes 2 effective paths.
             int pairs = (numPaths + 1) / 2;
-            long count = 0L;
             double zSpare = 0.0;
             boolean hasSpare = false;
 
@@ -99,28 +96,29 @@ public final class MonteCarloEngine {
                     double sNeg = spot * Math.exp(drift - diffusion * z);
                     double pNeg = params.type().payoff(sNeg, strike) * discountFactor;
                     double pairMean = 0.5 * (pPos + pNeg);
-                    // Track pair mean variance (unbiased for antithetic estimator) via pairwise sums.
-                    sumPayoff += 2.0 * pairMean;
-                    sumPayoffSq += 2.0 * pairMean * pairMean;
+                    
+                    // Update Welford's M2 for the pair mean (weighting 2 effective paths)
                     count += 2L;
+                    double delta1 = pairMean - mean;
+                    mean += delta1 / count;
+                    double delta2 = pairMean - mean;
+                    m2 += delta1 * delta2 * 2.0;
                 } else {
-                    sumPayoff += pPos;
-                    sumPayoffSq += pPos * pPos;
                     count += 1L;
+                    double delta = pPos - mean;
+                    mean += delta / count;
+                    m2 += delta * (pPos - mean);
                 }
             }
 
-            double price = sumPayoff / count;
-            double sampleCount = Math.max(1.0, (double) pairs);
-            double variance = Math.max(0.0, (sumPayoffSq / count) - price * price);
-            double standardError = (pairs > 1)
-                    ? Math.sqrt(variance / sampleCount)
-                    : 0.0;
+            double variance = (count > 1) ? Math.max(0.0, m2 / (count - 1)) : 0.0;
+            double standardError = (pairs > 1) ? Math.sqrt(variance / pairs) : 0.0;
             long elapsed = System.nanoTime() - startNanos;
+
             return new PricingResult(
-                    price,
+                    mean,
                     reference,
-                    Math.abs(price - reference),
+                    Math.abs(mean - reference),
                     standardError,
                     count,
                     elapsed,
@@ -147,18 +145,21 @@ public final class MonteCarloEngine {
 
                 double terminalSpot = spot * Math.exp(drift + diffusion * z);
                 double payoff = params.type().payoff(terminalSpot, strike) * discountFactor;
-                sumPayoff += payoff;
-                sumPayoffSq += payoff * payoff;
+
+                count++;
+                double delta = payoff - mean;
+                mean += delta / count;
+                m2 += delta * (payoff - mean);
             }
 
-            double price = sumPayoff / numPaths;
-            double variance = Math.max(0.0, (sumPayoffSq - (sumPayoff * sumPayoff) / numPaths) / Math.max(1, numPaths - 1));
-            double standardError = (numPaths > 1) ? Math.sqrt(variance / numPaths) : 0.0;
+            double variance = (count > 1) ? Math.max(0.0, m2 / (count - 1)) : 0.0;
+            double standardError = (count > 1) ? Math.sqrt(variance / count) : 0.0;
             long elapsed = System.nanoTime() - startNanos;
+
             return new PricingResult(
-                    price,
+                    mean,
                     reference,
-                    Math.abs(price - reference),
+                    Math.abs(mean - reference),
                     standardError,
                     numPaths,
                     elapsed,

@@ -75,4 +75,13 @@ class MonteCarloEngineTest {
         assertThrows(IllegalArgumentException.class, () -> MonteCarloEngine.priceScalar(p, -50));
         assertThrows(IllegalArgumentException.class, () -> MonteCarloEngine.priceScalar(null, 100));
     }
+
+    @Test
+    void oddPathCountAntitheticMatchesBlackScholes() {
+        OptionParams params = new OptionParams(100.0, 100.0, 0.05, 0.20, 1.0, OptionType.CALL);
+        PricingResult r = MonteCarloEngine.priceScalar(params, 100_001, 42L, true);
+        assertEquals(100_001L, r.paths());
+        assertTrue(Double.isFinite(r.standardError()) && r.standardError() > 0.0);
+        assertTrue(r.zScore() <= 3.0);
+    }
 }

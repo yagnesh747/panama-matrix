@@ -11,7 +11,6 @@ A low-latency, off-heap quantitative pricing engine built with **Java 25**, the 
 - [x] **Week 3** — LMAX Disruptor market data pipeline, off-heap 32-byte tick store, backpressure drop counting, analytical & vectorized Greeks. ([WEEK3_REPORT.md](WEEK3_REPORT.md))
 - [x] **Week 4** — Generational ZGC (`-XX:+UseZGC` on JDK 25), fused zero-allocation hot-path optimization (**3.10× faster pipeline**), separated queue/compute/E2E latency, unified `PricingEngineService`, interactive CLI & shell, multi-fork JMH benchmarks. ([WEEK4_REPORT.md](WEEK4_REPORT.md), [FINAL_PROJECT_REPORT.md](FINAL_PROJECT_REPORT.md))
 - [x] **Live Dashboard** — Zero-dependency `http://localhost:8080` web UI served by JDK's built-in `HttpServer` with real-time JVM/GC/off-heap telemetry, interactive pricing & Greeks, 4-way batch comparison, continuous LMAX Disruptor market data feed, and rolling SVG charts.
-
 ## Live Localhost Dashboard
 
 Start the interactive trading-terminal dashboard under Generational ZGC:

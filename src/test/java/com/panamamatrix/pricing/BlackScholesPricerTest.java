@@ -88,4 +88,21 @@ class BlackScholesPricerTest {
             assertEquals(1.0, BlackScholesPricer.normCdf(x) + BlackScholesPricer.normCdf(-x), 1e-14);
         }
     }
+
+    @Test
+    void monotoneInSpotAndVolatility() {
+        double cLow = BlackScholesPricer.price(90.0, 100.0, 0.05, 0.20, 1.0, OptionType.CALL);
+        double cMid = BlackScholesPricer.price(100.0, 100.0, 0.05, 0.20, 1.0, OptionType.CALL);
+        double cHigh = BlackScholesPricer.price(110.0, 100.0, 0.05, 0.20, 1.0, OptionType.CALL);
+        assertTrue(cLow < cMid && cMid < cHigh);
+
+        double pLow = BlackScholesPricer.price(90.0, 100.0, 0.05, 0.20, 1.0, OptionType.PUT);
+        double pMid = BlackScholesPricer.price(100.0, 100.0, 0.05, 0.20, 1.0, OptionType.PUT);
+        double pHigh = BlackScholesPricer.price(110.0, 100.0, 0.05, 0.20, 1.0, OptionType.PUT);
+        assertTrue(pLow > pMid && pMid > pHigh);
+
+        double cVolLow = BlackScholesPricer.price(100.0, 100.0, 0.05, 0.10, 1.0, OptionType.CALL);
+        double cVolHigh = BlackScholesPricer.price(100.0, 100.0, 0.05, 0.40, 1.0, OptionType.CALL);
+        assertTrue(cVolLow < cVolHigh);
+    }
 }

@@ -86,4 +86,31 @@ class VectorOpsTest {
             assertArrayEquals(scalar, segOut, MATMUL_TOL);
         }
     }
+
+    @Test
+    void singleElementAndIdentityMatMul() {
+        float[] a1 = {3.5f};
+        float[] b1 = {2.0f};
+        float[] out1 = new float[1];
+        VectorOps.vecAddSimd(a1, b1, out1);
+        assertEquals(5.5f, out1[0], VEC_TOL);
+        VectorOps.vecMulSimd(a1, b1, out1);
+        assertEquals(7.0f, out1[0], VEC_TOL);
+
+        float[] id = {
+                1, 0, 0, 0,
+                0, 1, 0, 0,
+                0, 0, 1, 0,
+                0, 0, 0, 1
+        };
+        float[] x = {
+                1, 2, 3, 4,
+                5, 6, 7, 8,
+                9, 10, 11, 12,
+                13, 14, 15, 16
+        };
+        float[] outMat = new float[16];
+        VectorOps.matMulSimd(x, id, outMat, 4, 4, 4);
+        assertArrayEquals(x, outMat, VEC_TOL);
+    }
 }

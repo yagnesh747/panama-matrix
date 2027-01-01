@@ -34,4 +34,16 @@ class OffHeapTickStoreTest {
         assertThrows(IllegalArgumentException.class, () -> new OffHeapTickStore(0));
         assertThrows(IllegalArgumentException.class, () -> new OffHeapTickStore(10));
     }
+
+    @Test
+    void closeIsIdempotentAndRejectsUseAfterClose() {
+        OffHeapTickStore store = new OffHeapTickStore(4);
+        assertFalse(store.isClosed());
+        store.store(0, 100.0, 1L, 10, 2L);
+        store.close();
+        assertTrue(store.isClosed());
+        assertDoesNotThrow(store::close);
+        assertThrows(IllegalStateException.class, () -> store.store(0, 101.0, 3L, 10, 4L));
+        assertThrows(IllegalStateException.class, () -> store.read(0));
+    }
 }

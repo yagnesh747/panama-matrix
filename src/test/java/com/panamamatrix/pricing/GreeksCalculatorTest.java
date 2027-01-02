@@ -133,4 +133,28 @@ class GreeksCalculatorTest {
             assertEquals(g.thetaPerDay(), outThetaDay[0], 1e-12);
         }
     }
+
+    @Test
+    void scalarFallbackMatchesCalculateBatchScalar() {
+        int n = 13;
+        float[] s = new float[n], k = new float[n], r = new float[n], v = new float[n], t = new float[n];
+        for (int i = 0; i < n; i++) {
+            s[i] = 90.0f + i * 2.0f;
+            k[i] = 100.0f;
+            r[i] = 0.05f;
+            v[i] = 0.20f;
+            t[i] = 0.5f + i * 0.1f;
+        }
+        float[] sd = new float[n], sg = new float[n], sv = new float[n], sty = new float[n], std = new float[n];
+        float[] fd = new float[n], fg = new float[n], fv = new float[n], fty = new float[n], ftd = new float[n];
+
+        GreeksCalculator.calculateBatchScalar(s, k, r, v, t, OptionType.PUT, sd, sg, sv, sty, std);
+        GreeksCalculator.calculateBatchVectorized(s, k, r, v, t, OptionType.PUT, fd, fg, fv, fty, ftd, true);
+
+        assertArrayEquals(sd, fd, 0.0f);
+        assertArrayEquals(sg, fg, 0.0f);
+        assertArrayEquals(sv, fv, 0.0f);
+        assertArrayEquals(sty, fty, 0.0f);
+        assertArrayEquals(std, ftd, 0.0f);
+    }
 }
